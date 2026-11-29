@@ -1,0 +1,2 @@
+Page https://www.cotopaxi.com/pages/shipping was read via a text fetch on 2026-11-28 (direct curl returns a bot-protection challenge page).
+Verified facts extracted to kb/shipping.md: free economy shipping over $99, 1-2 day processing, ships from Salt Lake City UT, methods table (Free Standard 2-6 business days, 3-Day 1-3, 2-Day 1-2, Overnight 1st business day), delivery-security and freight-forwarding notes.

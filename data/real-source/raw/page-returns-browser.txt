@@ -1,0 +1,2 @@
+Page https://www.cotopaxi.com/pages/returns was read via a text fetch on 2026-11-28 (direct curl returns a bot-protection challenge page).
+Verified facts extracted to kb/returns.md: 60-day returns, $6 return shipping fee, in-store returns avoid the fee, international 60 days at own cost, final sale excluded, refund timing 1-7 days (up to 14 busy) and up to 10 business days to show on card, 12-hour cancel window.
