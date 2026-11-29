@@ -9,7 +9,8 @@ look up a real order, not a chatbot that guesses."
 
 What this is
 ------------
-A FastAPI service that answers customer questions in two ways:
+A FastAPI service for Cotopaxi (https://www.cotopaxi.com) that answers
+customer questions in two ways:
 
 1. RAG over the shop's own knowledge base (``docs/``: product catalog,
    shipping and returns policies, FAQ). Answers carry real citations, and
@@ -35,8 +36,12 @@ Design decisions (the parts clients check)
   missing or empty, ``/chat`` still answers, with ``citations: []``.
   A broken vector store must not take the whole API down.
 - Shop data (``data/products.json``, ``data/orders.json``) is the source
-  of truth for order status and stock. The LLM never invents an order
-  status, a tracking number, or a delivery date.
+  of truth for order status and availability. Products carry only
+  ``in_stock`` (bool) — Shopify's public catalog does not publish
+  inventory counts, so no stock quantity is ever invented. The LLM
+  never invents an order status, a tracking number, or a delivery date.
+  When a Shopify Admin API token is configured, ``app/shopify_admin.py``
+  can pull the live catalog/orders instead of these local files.
 - Everything that can fail at runtime is explicit: missing key -> 500
   with a clear message, bad input -> 400/422, unknown order -> a clear
   "not found" answer (not an error), LLM provider error -> 502,
@@ -145,6 +150,12 @@ class Settings:
     admin_token: str | None = field(
         default_factory=lambda: os.getenv("ADMIN_TOKEN") or None
     )
+    shop_url: str | None = field(
+        default_factory=lambda: os.getenv("SHOP_URL") or None
+    )
+    shopify_admin_token: str | None = field(
+        default_factory=lambda: os.getenv("SHOPIFY_ADMIN_TOKEN") or None
+    )
     retrieval_top_k: int = field(
         default_factory=lambda: int(os.getenv("RETRIEVAL_TOP_K", "3"))
     )
@@ -225,7 +236,9 @@ class ProductCard(BaseModel):
     id: str
     name: str
     price: float
-    stock: int
+    # Availability only: Shopify's public catalog does not publish
+    # inventory counts, so there is deliberately no stock quantity.
+    in_stock: bool
     variants: list[str] = []
 
 
@@ -437,7 +450,7 @@ class ChromaRetriever:
                 n_results=self._settings.retrieval_top_k,
                 include=["documents", "metadatas", "distances"],
             )
-        except Exception:  # noqa: BLE001 - never fail /chat for retrieval
+        except Exception:
             logger.exception("retrieval failed, continuing without context")
             return []
         chunks: list[RetrievedChunk] = []
@@ -471,18 +484,35 @@ def embed_text(text: str) -> list[float]:
                 "content": {"parts": [{"text": text}]},
             }
         ).encode("utf-8")
-        req = urllib.request.Request(url, data=body, method="POST")
-        req.add_header("Content-Type", "application/json")
-        req.add_header("x-goog-api-key", settings.gemini_api_key)
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Gemini embedding error {exc.code}",
-            ) from exc
-        return [float(v) for v in data["embedding"]["values"]]
+        # Transient provider errors (429 / 5xx) are retried, like the
+        # chat provider does — ingest makes one call per chunk, and the
+        # free tier rate-limits bursts. A 400 is not retried.
+        for attempt in range(settings.llm_max_retries):
+            req = urllib.request.Request(url, data=body, method="POST")
+            req.add_header("Content-Type", "application/json")
+            req.add_header("x-goog-api-key", settings.gemini_api_key)
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                if not _retryable(exc.code) or attempt == settings.llm_max_retries - 1:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Gemini embedding error {exc.code}",
+                    ) from exc
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                try:
+                    wait = float(retry_after) if retry_after else min(2**attempt, 8)
+                except ValueError:
+                    wait = min(2**attempt, 8)
+                logger.warning(
+                    "gemini embedding error attempt=%d status=%s, retry in %.0fs",
+                    attempt, exc.code, wait,
+                )
+                time.sleep(wait)
+                continue
+            return [float(v) for v in data["embedding"]["values"]]
+        raise HTTPException(status_code=502, detail="Gemini embedding error")
     if settings.openai_api_key:
         client = OpenAI(timeout=settings.llm_timeout_seconds)
         resp = client.embeddings.create(
@@ -508,7 +538,10 @@ def get_retriever() -> ChromaRetriever:
 
 # ---------------------------------------------------------------------------
 # Shop data: the source of truth for orders and products. Loaded from
-# data/*.json (in a real Shopify install these come from the Shopify API).
+# data/*.json by default. If SHOP_URL + SHOPIFY_ADMIN_TOKEN are set,
+# app/shopify_admin.py can pull the same shapes live from the Shopify
+# Admin API instead (see that module); without a token the app falls
+# back to these local files and says so, never pretending to be live.
 # ---------------------------------------------------------------------------
 
 _shop_data: dict[str, Any] = {}
@@ -557,7 +590,7 @@ def find_products(text: str) -> list[ProductCard]:
         # ("trailhead hiking backpack", "ridgeLine waterproof jacket").
         short = " ".join(name.split()[:3])
         if name in haystack or short in haystack:
-            found.append(ProductCard(**{k: p[k] for k in ("id", "name", "price", "stock", "variants")}))
+            found.append(ProductCard(**{k: p[k] for k in ("id", "name", "price", "in_stock", "variants")}))
     return found[:3]
 
 
@@ -602,8 +635,8 @@ def order_answer(order: OrderInfo) -> str:
         )
     if order.status == "cancelled":
         parts.append(
-            "If this was a mistake, email support@northwind-outdoors.example "
-            "and we will help you place the order again."
+            "If this was a mistake, contact Cotopaxi (see cotopaxi.com) "
+            "and place the order again — orders cannot be edited once placed."
         )
     return " ".join(parts)
 
@@ -698,8 +731,8 @@ def get_order_endpoint(order_id: str):
 
 @app.get("/products", response_model=list[ProductCard])
 def list_products():
-    """The shop catalog (name, price, stock, variants)."""
-    return [ProductCard(**{k: p[k] for k in ("id", "name", "price", "stock", "variants")}) for p in load_shop_data()["products"]]
+    """The shop catalog (name, price, availability, variants)."""
+    return [ProductCard(**{k: p[k] for k in ("id", "name", "price", "in_stock", "variants")}) for p in load_shop_data()["products"]]
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -725,8 +758,8 @@ def chat(
             return ChatResponse(
                 answer=(
                     f"I couldn't find order #{order_id}. Please double-check "
-                    "the order number from your confirmation email, or email "
-                    "support@northwind-outdoors.example and we will look it up."
+                    "the order number from your confirmation email, or contact "
+                    "Cotopaxi (see cotopaxi.com) and we will look it up."
                 ),
                 citations=[],
                 model="order-lookup",
@@ -747,25 +780,59 @@ def chat(
     provider = get_llm_provider()
     chunks = retriever.retrieve(question)
     retrieved = bool(chunks)
+    # Products named exactly in the question are grounded on the
+    # catalog row, not only on vector chunks: a question like
+    # "How much is the Allpa 35L Travel Pack - Del Dia?" (no accent)
+    # retrieves Del Día chunks for OTHER products and the draft
+    # over-refuses, even though the catalog row answers it. The
+    # catalog lines are facts from data/products.json, never invented.
+    matched = find_products(question)
+    catalog_block = ""
+    if matched:
+        lines = "\n".join(
+            f"- {p.name}: ${p.price:.2f} — "
+            f"{'in stock' if p.in_stock else 'out of stock'}"
+            for p in matched
+        )
+        catalog_block = (
+            "\n\nCatalog products named in the question "
+            "(price and stock from data/products.json):\n" + lines + "\n"
+            "A small spelling difference (a missing accent, an extra "
+            "word like 'Del Dia') does not make it a different product: "
+            "answer from the closest catalog line above, do not refuse "
+            "over spelling."
+        )
     if retrieved:
         context = "\n\n".join(
             f"[{c.source} chunk {c.chunk_index}]\n{c.text}" for c in chunks
         )
         system_prompt = (
-            "You are the support assistant for Northwind Outdoors, an online "
+            "You are the support assistant for Cotopaxi, an online "
             "outdoor gear shop. Answer briefly, in English, using ONLY the "
-            "shop documents below. If the documents do not cover the question, "
-            "say so plainly and point the customer to "
-            "support@northwind-outdoors.example — never guess a price, a "
-            "delivery date, or a stock level.\n\n"
+            "shop documents and the catalog lines below. The catalog lines "
+            "are authoritative for a named product's price and stock: if "
+            "a catalog line names the product in the question, answer from "
+            "it even when the retrieved chunks name other products. "
+            "If neither the documents nor the catalog lines cover the "
+            "question, reply exactly: \"I don't know — the shop documents "
+            "don't cover that.\" Returns start at "
+            "https://returns.cotopaxi.com and warranty claims go to "
+            "llamas@cotopaxi.com — never guess a price, a delivery date, "
+            "or a stock quantity. When the documents state a product is in "
+            "stock or out of stock, say so.\n"
+            f"{catalog_block}\n\n"
             f"{context}"
         )
     else:
         logger.info("no retrieval context, answering from LLM only")
         system_prompt = (
-            "You are the support assistant for Northwind Outdoors. "
-            "Answer briefly, in English. Do not invent prices, delivery "
-            "dates, or stock levels."
+            "You are the support assistant for Cotopaxi. "
+            "Answer briefly, in English, using ONLY the catalog lines "
+            "below when they name the product in the question. If you do "
+            "not know the answer, reply exactly: \"I don't know — the shop "
+            "documents don't cover that.\" Do not invent prices, delivery "
+            "dates, or stock quantities."
+            f"{catalog_block}"
         )
 
     answer = provider.generate(system_prompt, question)
@@ -810,8 +877,8 @@ def admin_upload_doc(
     collection = get_retriever()._get_collection()
     try:
         collection.delete(where={"source": source})
-    except Exception:  # noqa: BLE001 - nothing to delete yet
-        pass
+    except Exception as exc:  # noqa: BLE001 - nothing to delete yet
+        logger.debug("No existing chunks to delete for %s: %s", source, exc)
     embeddings = [embed_text(text) for _, _, text in chunks]
     collection.add(
         ids=[f"{source}-{i}" for source, i, _ in chunks],
