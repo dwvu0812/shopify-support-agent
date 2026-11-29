@@ -1,4 +1,4 @@
-"""Eval: 20 realistic customer questions, scored for real.
+"""Eval: 34 realistic customer questions, scored for real.
 
 Usage:
     python scripts/eval.py                 # offline mode (no key, no server)
@@ -9,6 +9,13 @@ Scoring (per question, 1 point each):
 - the expected citation is present (order questions cite orders/<id>,
   RAG questions cite the right doc; the unknown-order case expects no
   citation).
+  A case's ``"citation"`` and ``"expected"`` may each be a list of
+  acceptable alternatives (same fact, different doc / phrasing).
+- Refusal cases (``"refusal": true``) score on the answer only:
+  the model must say it does not know. Its citation is not scored,
+  because the live API always returns the retrieved chunks even when
+  the answer refuses. Offline, a question with no overlapping chunk
+  gets the exact refusal sentence the system prompt requires.
 
 Offline mode runs the same code path as the API minus the LLM and the
 vector store: order questions go through ``main.order_answer`` and RAG
@@ -26,6 +33,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -34,21 +42,61 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _tokens(text: str) -> set[str]:
-    return {t for t in re.findall(r"[a-z0-9]+", text.lower()) if len(t) >= 3}
+    # Fold accents first: "Del Dia" must match "Del Día" — the
+    # ASCII-only regex would otherwise split "Día" into "d" + "a".
+    folded = (
+        unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    )
+    return {t for t in re.findall(r"[a-z0-9]+", folded.lower()) if len(t) >= 3}
+
+
+# Common words that match almost every chunk ("you", "do", "how") and
+# would make any question look covered. Only used for the refusal check.
+_STOPWORDS = {
+    "you", "your", "does", "do", "the", "and", "for", "with", "how",
+    "what", "when", "where", "can", "are", "is", "there", "have", "has",
+    "this", "that", "from", "about", "much", "long", "many", "our",
+}
+
+
+# Words that carry no topical signal for retrieval. Without them a
+# question like "If I buy just the Crew Sweater, do I get free
+# shipping?" ranks on "just" (rare in the KB, so high rarity weight)
+# and "the"/"get" (policy boilerplate) above the shipping-policy
+# chunk that actually answers it. Same list as the sibling repo's
+# BM25 retriever, plus "get" ("get started" boilerplate in the policy
+# docs). Only the retrieval ranking is affected, never the answer text.
+_RETRIEVAL_STOPWORDS = {
+    "a", "an", "the", "and", "or", "but", "if", "of", "to", "in", "on", "at", "by", "for", "with", "from", "as", "is", "am", "are", "was", "were", "be", "been", "being", "do", "does", "did", "doing", "have", "has", "had", "having", "can", "could", "will", "would", "should", "may", "might", "must", "shall", "you", "your", "yours", "we", "our", "ours", "they", "their", "them", "he", "she", "it", "its", "this", "that", "these", "those", "there", "here", "what", "when", "where", "which", "who", "whom", "why", "how", "all", "any", "both", "each", "few", "more", "most", "other", "some", "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too", "very", "just", "also", "then", "once", "about", "into", "over", "under", "after", "before", "between", "through", "during", "against", "per", "via", "get",
+}
 
 
 def keyword_retrieve(chunks, question: str, top_k: int = 3):
     """Rank chunks by token overlap with the question (offline stand-in
-    for Chroma retrieval)."""
-    qtokens = _tokens(question)
+    for Chroma retrieval).
+
+    Matches are weighted by token rarity (1 / chunks containing the
+    token), so a chunk matching a distinctive token such as a product
+    name or "35l" outranks a chunk that only matches common words like
+    "pack" or "stock" — the same behaviour vector search has for a
+    specific product question. Ties break towards earlier chunks.
+    """
+    qtokens = _tokens(question) - _RETRIEVAL_STOPWORDS
+    chunk_tokens = [_tokens(text) - _RETRIEVAL_STOPWORDS for _, _, text in chunks]
+    rarity = {}
+    for tok in qtokens:
+        n = sum(1 for ct in chunk_tokens if tok in ct)
+        rarity[tok] = 1.0 / n if n else 0.0
     scored = []
     for i, (source, chunk_index, text) in enumerate(chunks):
-        overlap = len(qtokens & _tokens(text))
-        scored.append((overlap, -i, source, chunk_index, text))
+        matched = qtokens & chunk_tokens[i]
+        overlap = len(matched)
+        weight = sum(rarity[t] for t in matched)
+        scored.append((weight, overlap, -i, source, chunk_index, text))
     scored.sort(reverse=True)
     return [
         {"source": s, "chunk": c, "text": t}
-        for overlap, _neg, s, c, t in scored[:top_k]
+        for _w, overlap, _neg, s, c, t in scored[:top_k]
         if overlap > 0
     ]
 
@@ -70,8 +118,8 @@ def run_offline(cases):
             if order is None:
                 answer = (
                     f"I couldn't find order #{order_id}. Please double-check "
-                    "the order number from your confirmation email, or email "
-                    "support@northwind-outdoors.example and we will look it up."
+                    "the order number from your confirmation email, or contact "
+                    "Cotopaxi (see cotopaxi.com) and we will look it up."
                 )
                 citations = []
             else:
@@ -79,20 +127,55 @@ def run_offline(cases):
                 citations = [{"source": f"orders/{order.id}", "chunk": 0}]
         else:
             top = keyword_retrieve(chunks, q)
-            # Answer from all retrieved chunks, like the API does
-            # (RETRIEVAL_TOP_K=3) — the LLM sees the same top-3.
-            answer = "\n".join(c["text"] for c in top)
-            citations = top
+            if case.get("refusal"):
+                # Refusal case: covered only if a *distinctive* token of
+                # the question appears in some chunk. ("Do you accept
+                # Bitcoin?" shares only stopwords with the KB; Bitcoin and
+                # payment methods appear nowhere in it.)
+                distinctive = _tokens(q) - _STOPWORDS
+                # Covered only if every distinctive token appears
+                # somewhere in the KB. ("accept" alone is not coverage:
+                # it also appears in warranty.md as "cannot accept
+                # warranties" — but "bitcoin" appears nowhere.)
+                covered = all(
+                    any(tok in _tokens(text) for _, _, text in chunks)
+                    for tok in distinctive
+                )
+                if not covered:
+                    top = []
+            if not top:
+                # Nothing in the KB covers the question: the agent must
+                # refuse, using the exact sentence the system prompt
+                # requires of the live model.
+                answer = "I don't know — the shop documents don't cover that."
+                citations = []
+            else:
+                # Answer from all retrieved chunks, like the API does
+                # (RETRIEVAL_TOP_K=3) — the LLM sees the same top-3.
+                answer = "\n".join(c["text"] for c in top)
+                citations = top
         results.append({"case": case, "answer": answer, "citations": citations})
     return results
 
 
-def run_live(cases, base_url: str):
+def run_live(cases, base_url: str, delay: float = 5.0):
+    """Live mode, paced: the Gemini free tier rate-limits bursts (429),
+    so questions are spaced ``delay`` seconds apart. Order questions
+    need no LLM call, but the pause is kept simple and uniform — a live
+    eval run takes about two minutes."""
+    import time
+
     import httpx
 
     results = []
-    with httpx.Client(base_url=base_url, timeout=60) as client:
-        for case in cases:
+    # trust_env=False: NO_PROXY in this VM contains an IPv6 entry httpx
+    # cannot parse, and the eval target is localhost, so no proxy is
+    # needed. (The server process itself must KEEP the proxy env vars —
+    # Gemini only works via the egress proxy.)
+    with httpx.Client(base_url=base_url, timeout=60, trust_env=False) as client:
+        for i, case in enumerate(cases):
+            if i > 0:
+                time.sleep(delay)
             resp = client.post("/chat", json={"question": case["question"]})
             resp.raise_for_status()
             body = resp.json()
@@ -102,6 +185,16 @@ def run_live(cases, base_url: str):
     return results
 
 
+def _norm(text: str) -> str:
+    """Collapse whitespace: chunks wrap facts across line breaks
+    ("2-6 business\ndays"), which must still count as the fact."""
+    return re.sub(r"\s+", " ", text.lower()).strip()
+
+
+def _as_list(value):
+    return value if isinstance(value, list) else [value]
+
+
 def score(results):
     rows = []
     correct = 0
@@ -109,11 +202,19 @@ def score(results):
         case = r["case"]
         answer = r["answer"]
         sources = [c["source"] for c in r["citations"]]
-        fact_ok = case["expected"].lower() in answer.lower()
-        if case["citation"] is None:
+        # "expected" may be a list of equally-true phrasings of the
+        # same fact (e.g. "1st business day" in shipping.md vs "1
+        # business day" in faq.md) — any one of them passes.
+        fact_ok = any(_norm(exp) in _norm(answer) for exp in _as_list(case["expected"]))
+        if case.get("refusal"):
+            cite_ok = True  # refusal is scored on the answer only
+        elif case["citation"] is None:
             cite_ok = len(sources) == 0
         else:
-            cite_ok = case["citation"] in sources
+            # "citation" may be a list: the same fact legitimately
+            # lives in more than one doc (faq.md repeats the policy
+            # docs), so any of the listed sources passes.
+            cite_ok = any(c in sources for c in _as_list(case["citation"]))
         passed = fact_ok and cite_ok
         correct += int(passed)
         rows.append(
@@ -130,15 +231,17 @@ def score(results):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run the 20-question eval.")
+    parser = argparse.ArgumentParser(description="Run the 34-question eval.")
     parser.add_argument("--url", default=None, help="Live API base URL (offline if omitted).")
     parser.add_argument("--cases", default=str(ROOT / "scripts" / "eval_cases.json"))
+    parser.add_argument("--delay", type=float, default=5.0,
+                        help="Seconds between live questions (Gemini free-tier pacing).")
     args = parser.parse_args()
 
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
     mode = "live" if args.url else "offline"
     print(f"Eval mode: {mode} ({len(cases)} questions)")
-    results = run_live(cases, args.url) if args.url else run_offline(cases)
+    results = run_live(cases, args.url, delay=args.delay) if args.url else run_offline(cases)
     rows, correct = score(results)
     print(f"{'Q':<4}{'PASS':<6}{'Fact':<6}{'Cite':<6}Question")
     for i, row in enumerate(rows, 1):

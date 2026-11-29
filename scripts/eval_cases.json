@@ -25,78 +25,216 @@
     "question": "Where is my order #9999?"
   },
   {
-    "citation": "docs/shipping.md",
-    "expected": "3–5 business days",
+    "citation": [
+      "docs/shipping.md",
+      "docs/faq.md"
+    ],
+    "expected": "2-6 business days",
     "question": "How long does standard shipping take?"
   },
   {
-    "citation": "docs/shipping.md",
-    "expected": "free on all orders over $75",
+    "citation": [
+      "docs/shipping.md",
+      "docs/faq.md"
+    ],
+    "expected": "$99",
     "question": "Is shipping free?"
   },
   {
-    "citation": "docs/shipping.md",
-    "expected": "7–14 business days",
-    "question": "How long does international shipping take?"
+    "citation": [
+      "docs/shipping.md",
+      "docs/faq.md"
+    ],
+    "expected": "1-2 days",
+    "question": "How long does shipping take to process?"
   },
   {
-    "citation": "docs/shipping.md",
-    "expected": "$14.95",
-    "question": "How much is express shipping?"
+    "citation": [
+      "docs/shipping.md",
+      "docs/faq.md"
+    ],
+    "expected": [
+      "1st business day",
+      "1 business day"
+    ],
+    "question": "How fast is Overnight shipping?"
   },
   {
-    "citation": "docs/returns.md",
-    "expected": "30 days",
+    "citation": [
+      "docs/returns.md",
+      "docs/faq.md"
+    ],
+    "expected": "60 days",
     "question": "How long do I have to return something?"
   },
   {
-    "citation": "docs/returns.md",
-    "expected": "Return shipping is free",
+    "citation": [
+      "docs/returns.md",
+      "docs/faq.md"
+    ],
+    "expected": "$6",
     "question": "Do I have to pay for return shipping?"
   },
   {
-    "citation": "docs/returns.md",
-    "expected": "3–5 business days",
+    "citation": [
+      "docs/returns.md",
+      "docs/faq.md"
+    ],
+    "expected": [
+      "avoid the shipping fee",
+      "avoid the $6 shipping fee",
+      "avoid the return shipping fee",
+      "avoids the shipping fee",
+      "avoids the $6 shipping fee"
+    ],
+    "question": "Can I return something in store to avoid the fee?"
+  },
+  {
+    "citation": [
+      "docs/returns.md",
+      "docs/faq.md"
+    ],
+    "expected": "1-7 days",
     "question": "How long until my refund arrives?"
   },
   {
-    "citation": "docs/returns.md",
-    "expected": "send a replacement free of charge",
-    "question": "What do I do if my item arrives damaged?"
-  },
-  {
     "citation": "docs/products.md",
-    "expected": "$149.00",
-    "question": "How much is the Summit 2-Person Tent?"
+    "expected": "$123.75",
+    "question": "How much is the Tasra 26L Travel Pack - Del Día?"
   },
   {
     "citation": "docs/products.md",
     "expected": "S, M, L",
-    "question": "What sizes does the RidgeLine Waterproof Jacket come in?"
+    "question": "What sizes does the Encima Fleece Pullover - Men's come in?"
   },
   {
     "citation": "docs/products.md",
-    "expected": "-5",
-    "question": "How cold is the NightSky Sleeping Bag rated for?"
+    "expected": [
+      "out of stock",
+      "unavailable",
+      "not in stock"
+    ],
+    "question": "Is the Allpa 35L Travel Pack in stock?"
   },
   {
     "citation": "docs/products.md",
-    "expected": "out of stock",
-    "question": "Is the Alpine Merino Base Layer in stock?"
+    "expected": [
+      "out of stock",
+      "unavailable",
+      "not in stock"
+    ],
+    "question": "Is the Fuego Down Hooded Jacket - Men's in stock?"
   },
   {
-    "citation": "docs/products.md",
-    "expected": "$24.99",
-    "question": "How much is the Campfire Enamel Mug Set?"
+    "citation": [
+      "docs/warranty.md",
+      "docs/faq.md"
+    ],
+    "expected": [
+      "lifetime",
+      "Guaranteed for Good"
+    ],
+    "question": "How long does the warranty cover manufacturing defects?"
   },
   {
     "citation": "docs/faq.md",
-    "expected": "support@northwind-outdoors.example",
-    "question": "How can I contact support?"
+    "expected": "returns.cotopaxi.com",
+    "question": "How do I start a return?"
   },
   {
-    "citation": "docs/faq.md",
-    "expected": "1-year warranty",
-    "question": "Do you offer a warranty?"
+    "citation": null,
+    "expected": "don't know",
+    "question": "Do you accept Bitcoin?",
+    "refusal": true
+  },
+  {
+    "citation": "docs/products.md",
+    "expected": "$258.75",
+    "question": "How much is the Coraza Suitcase - Medium Checked?"
+  },
+  {
+    "citation": "docs/products.md",
+    "expected": [
+      "out of stock",
+      "unavailable",
+      "not in stock"
+    ],
+    "question": "Is the Allpa X 1.5L Hip Pack in stock?"
+  },
+  {
+    "citation": "docs/products.md",
+    "expected": "XXS, XS, S, M, L, XL",
+    "question": "What sizes does the Cielo Rain Jacket - Women's come in?"
+  },
+  {
+    "citation": "docs/products.md",
+    "expected": "$66.00",
+    "question": "How much is the Losdos Romper - Women's?"
+  },
+  {
+    "citation": [
+      "docs/shipping.md",
+      "docs/products.md"
+    ],
+    "expected": "$99",
+    "question": "If I buy just the Cotopaxi Crew Sweater - Men's, do I get free shipping?"
+  },
+  {
+    "citation": "docs/size-guide.md",
+    "expected": "41-43",
+    "question": "My chest measures 42 inches. What size men's jacket should I order?"
+  },
+  {
+    "citation": "docs/care.md",
+    "expected": "machine wash cold",
+    "question": "How should I wash my Fuego Down Hooded Jacket?"
+  },
+  {
+    "citation": "docs/shipping.md",
+    "expected": [
+      "not able to ship",
+      "does not currently ship to Brazil",
+      "doesn't ship to brazil",
+      "don't ship to brazil",
+      "do not ship to brazil"
+    ],
+    "question": "Do you ship to Brazil?"
+  },
+  {
+    "citation": "docs/warranty.md",
+    "expected": "pre-loved gear",
+    "question": "Does the warranty cover pre-loved gear I bought secondhand?"
+  },
+  {
+    "citation": "docs/products.md",
+    "expected": "$18.00",
+    "question": "How much is the Teca Fleece Scarf?"
+  },
+  {
+    "citation": null,
+    "expected": "don't know",
+    "question": "How much is the Quantum 99X Tent?",
+    "refusal": true
+  },
+  {
+    "citation": "docs/products.md",
+    "expected": [
+      "50L",
+      "18L",
+      "35L",
+      "Allpa X"
+    ],
+    "question": "How much is the Allpa?"
+  },
+  {
+    "refusal": true,
+    "question": "Can you book me a flight to Denver for next Friday?",
+    "citation": null,
+    "expected": "don't know"
+  },
+  {
+    "citation": "docs/products.md",
+    "expected": "$157.50",
+    "question": "How much is the Allpa 35L Travel Pack - Del Dia?"
   }
 ]
