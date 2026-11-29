@@ -28,7 +28,7 @@ is deployed (e.g. Vercel); the API URL is where the FastAPI backend runs.
 ## What it shows
 
 - Chat answers from the API, with product cards whenever the answer
-  cites a product (name, price, stock, variants).
+  cites a product (name, price, availability, variants).
 - Order status line when the answer is about an order.
 - Four one-tap suggestion chips for the most common questions.
 - A graceful fallback message when the API is unreachable.
