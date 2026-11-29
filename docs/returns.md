@@ -1,33 +1,53 @@
-# Returns & Refunds — Northwind Outdoors
+> Source: https://www.cotopaxi.com/pages/returns and https://www.cotopaxi.com/policies/refund-policy — fetched 2026-11-28 from Cotopaxi's public storefront. This file is a faithful extract, not invented copy.
+
+# Returns & Exchanges — Cotopaxi
 
 ## Return window
 
-You can return any unused item in its original packaging within 30 days of
-delivery for a full refund. Items that have been used, washed, or damaged are
-not eligible for return, except when faulty.
+Cotopaxi gladly accepts returns or exchanges within 60 days of purchase of new
+Cotopaxi products. To receive a refund, please make sure tags are still intact,
+and that items are unwashed and in excellent condition. You will also need an
+order number to initiate the return.
 
-## How to return
+## Return shipping fee
 
-1. Email support@northwind-outdoors.example with your order number and the
-   item you want to return.
-2. We send you a free prepaid return label within one business day.
-3. Drop the parcel at any UPS drop-off point. Return shipping is free — you
-   never pay for a return label.
+A $6 return shipping fee will be deducted from the refund total. For purchases
+made on cotopaxi.com, you can also make a return at one of our retail stores
+and avoid the shipping fee. Please be sure to bring your order confirmation or
+store receipt with you to initiate the return.
 
-## Refunds
+## How to start a return
 
-Refunds are issued to the original payment method within 3–5 business days
-after the warehouse receives your return. You will get an email confirmation
-when the refund is sent.
+Find your order number and start your return at https://returns.cotopaxi.com
+— you need the order number and either the email address or zip code on the
+order. Even without the order number and zip code, Cotopaxi will help exchange
+the item or return it for store credit.
 
-## Exchanges
+## Exceptions
 
-To exchange an item for a different size or colour, start a return for the
-original item and place a new order for the replacement — this is faster than
-waiting for a manual exchange. The new order ships at standard speed.
+For international and U.S. territory orders, returns are accepted within 60
+days of purchase. Customers are responsible for the cost of return shipping
+back to us. Items marked as "final sale" are ineligible for returns or
+exchanges, and Event Tickets are non-refundable.
 
-## Faulty or damaged items
+## Refund timing
 
-If an item arrives faulty or damaged, email us a photo within 14 days of
-delivery and we will send a replacement free of charge, or a full refund if
-you prefer. No need to return the faulty item.
+Once your return has been delivered to Cotopaxi, it typically takes 1-7 days
+(up to 14 days during busier times) for your refund or store credit to be
+processed and sent to you. If you opted for store credit, a gift card code
+will be sent to you via email. If you choose a refund back to the original
+payment method, it can take up to 10 business days for those funds to show in
+your account once the refund has been processed.
+
+Cotopaxi is not able to refund to a different credit or debit card. If the
+original card you used to purchase the item is no longer active (for example
+it is a gift card, it is voided, or it is expired), you will be refunded via
+a Cotopaxi gift card.
+
+## Cancelling an order
+
+Once an order is placed, Cotopaxi is unable to make any edits or adjustments.
+If you placed an order in the last 12 hours and want to cancel, contact
+Cotopaxi and they will do their best to get that order canceled and refunded,
+but cannot guarantee it. If the order ships, you will need to initiate a
+return at returns.cotopaxi.com.

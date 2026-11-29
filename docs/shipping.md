@@ -1,27 +1,58 @@
-# Shipping Policy — Northwind Outdoors
+> Source: https://www.cotopaxi.com/pages/shipping and https://www.cotopaxi.com/policies/shipping-policy — fetched 2026-11-28 from Cotopaxi's public storefront. This file is a faithful extract, not invented copy.
 
-## Where we ship from
+# Shipping — Cotopaxi
 
-All orders ship from our warehouse in Portland, Oregon, USA.
+## Free shipping
 
-## Delivery times and cost
+Free Economy Shipping on orders of $99 or more before tax. This offer is not
+valid for international delivery addresses, U.S. territories, P.O. Boxes, or
+APO/FPO addresses.
 
-- Standard shipping: 3–5 business days, $6.95 per order.
-- Express shipping: 1–2 business days, $14.95 per order.
-- Free shipping: standard shipping is free on all orders over $75.
-- International shipping: 7–14 business days, calculated at checkout by destination country.
+## Where orders ship from
 
-Orders placed before 2pm PT Monday to Friday ship the same day. Orders placed
-on weekends or public holidays ship on the next business day.
+Orders ship from Salt Lake City, UT and may vary in transit time based on
+distance from Utah.
 
-## Tracking
+## Processing time
 
-Every order gets a tracking number by email as soon as it leaves the warehouse.
-You can check the status of your order any time by asking this chat for your
-order number, for example "Where is my order #1002?".
+Please allow for 1-2 days for your order to be processed and ready for
+shipment. Transit times below do not include processing.
 
-## Delays
+## Shipping options (Continental US, transit time after ship date, Mon-Fri)
 
-During peak season (November–December) standard delivery can take up to 7
-business days. If your order has not arrived within 10 business days of the
-estimated delivery date, contact support@northwind-outdoors.example.
+- Free Standard Shipping on orders over $99: delivers 2-6 business days after
+  ship date.
+- 3-Day Shipping: delivers 1-3 business days after ship date. No PO, FPO,
+  APO addresses.
+- 2-Day Shipping: delivers 1-2 business days after ship date. No PO, FPO,
+  APO addresses.
+- Overnight: delivers on the 1st business day after ship date. No PO, FPO,
+  APO addresses.
+
+## Delivery and package security
+
+Once a package has been confirmed delivered to the shipping address provided
+at checkout, Cotopaxi is not responsible for theft, loss, or damage that
+occurs after delivery and cannot offer refunds or replacements for these
+issues. If tracking shows your package as delivered but you cannot locate it,
+contact the Customer Experience team for help reviewing the delivery details.
+
+## Freight forwarding and reshipping
+
+Cotopaxi is unable to ship orders to addresses associated with freight
+forwarding companies, mail consolidators, or third-party reshipping services.
+If an order is identified as destined for one of these addresses, Cotopaxi
+reserves the right to cancel the order and issue a refund. Orders that have
+already shipped to these addresses cannot be rerouted or reshipped.
+
+## Where Cotopaxi does not ship
+
+At this time, Cotopaxi is not able to ship to Afghanistan, Albania,
+Algeria, Ascension Island, Azerbaijan, Brazil, Caribbean Netherlands,
+India (Ladakh), Mexico (Oaxaca), Moldova, Morocco, New Zealand (Chatham
+Islands), Russia, South Sudan, Tristan da Cunha, or Tunisia.
+
+Source: the Returns & Exchanges FAQ on https://www.cotopaxi.com/pages/returns
+— fetched 2026-11-28. International orders that are shipped can still be
+returned within 60 days of purchase, but the customer pays the return
+shipping back to Cotopaxi (see returns.md).
