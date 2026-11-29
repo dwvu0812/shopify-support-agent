@@ -1,5 +1,5 @@
 /**
- * Embed the Northwind support chat on any shop page with one tag:
+ * Embed the Cotopaxi support chat on any shop page with one tag:
  *
  *   <script src="https://chat.example.com/embed.js"
  *           data-widget-url="https://chat.example.com"
