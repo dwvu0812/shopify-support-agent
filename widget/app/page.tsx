@@ -9,7 +9,7 @@ type Product = {
   id: string;
   name: string;
   price: number;
-  stock: number;
+  in_stock: boolean;
   variants: string[];
 };
 
@@ -24,14 +24,14 @@ const SUGGESTIONS = [
   "Where is my order #1002?",
   "How long does standard shipping take?",
   "How do I return something?",
-  "Is the Alpine Merino Base Layer in stock?",
+  "Is the Allpa 35L Travel Pack in stock?",
 ];
 
 export default function ChatWidget() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
-      text: "Hi! I'm the Northwind Outdoors support assistant. Ask me about your order, shipping, returns, or any product.",
+      text: "Hi! I'm the Cotopaxi support assistant. Ask me about your order, shipping, returns, or any product.",
     },
   ]);
   const [input, setInput] = useState("");
@@ -66,7 +66,7 @@ export default function ChatWidget() {
         ...m,
         {
           role: "assistant",
-          text: "Sorry, I couldn't reach support right now. Please email support@northwind-outdoors.example.",
+          text: "Sorry, I couldn't reach support right now. Please visit cotopaxi.com for help.",
         },
       ]);
     } finally {
@@ -78,7 +78,7 @@ export default function ChatWidget() {
   return (
     <main style={{ maxWidth: 420, margin: "0 auto", padding: 16 }}>
       <h1 style={{ fontSize: 18, margin: "0 0 4px" }}>
-        Northwind Outdoors — Support
+        Cotopaxi — Support
       </h1>
       <p style={{ fontSize: 13, color: "#555", margin: "0 0 12px" }}>
         Answers come from the shop&apos;s own documents and real order
@@ -126,7 +126,7 @@ export default function ChatWidget() {
               >
                 <strong>{p.name}</strong>
                 <br />${p.price.toFixed(2)} ·{" "}
-                {p.stock > 0 ? `${p.stock} in stock` : "Out of stock"}
+                {p.in_stock ? "In stock" : "Out of stock"}
                 <br />
                 <span style={{ color: "#555" }}>
                   {p.variants.join(", ")}

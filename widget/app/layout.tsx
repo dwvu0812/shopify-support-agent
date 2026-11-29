@@ -1,5 +1,5 @@
 export const metadata = {
-  title: "Northwind Outdoors — Support Chat",
+  title: "Cotopaxi — Support Chat",
   description: "Ask about orders, shipping, returns, and products.",
 };
 
