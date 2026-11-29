@@ -1,1 +1,908 @@
-{"products":[{"category":"Backpacks","compare_at_price":119.99,"description":"A 40-litre hiking backpack with a ventilated back panel, rain cover included, and hip-belt pockets. Fits most airlines as carry-on.","id":"P001","name":"Trailhead Hiking Backpack 40L","price":89.99,"stock":24,"variants":["Black","Forest Green"]},{"category":"Tents","compare_at_price":null,"description":"A lightweight 2-person, 3-season tent. Sets up in under 5 minutes, packs down to 45 cm, and weighs 2.4 kg.","id":"P002","name":"Summit 2-Person Tent","price":149.0,"stock":12,"variants":["Orange/Grey"]},{"category":"Clothing","compare_at_price":149.0,"description":"A waterproof, breathable shell jacket (20,000 mm waterproof rating) with pit zips and an adjustable hood. True to size — order your usual size.","id":"P003","name":"RidgeLine Waterproof Jacket","price":119.5,"stock":31,"variants":["S","M","L","XL"]},{"category":"Clothing","compare_at_price":null,"description":"A 100% merino wool base layer. Warm, odour-resistant, and machine washable. Currently out of stock — restock expected in December.","id":"P004","name":"Alpine Merino Base Layer","price":45.0,"stock":0,"variants":["S","M","L","XL"]},{"category":"Camp Kitchen","compare_at_price":null,"description":"A set of four 350 ml enamel mugs with a speckled finish. Dishwasher safe, not microwave safe.","id":"P005","name":"Campfire Enamel Mug Set (4-pack)","price":24.99,"stock":58,"variants":["Cream","Navy"]},{"category":"Hiking","compare_at_price":79.99,"description":"A pair of collapsible aluminium trekking poles with cork grips and carbide tips. Adjustable from 115 to 135 cm.","id":"P006","name":"Trekker Trekking Poles (pair)","price":59.99,"stock":17,"variants":["115-135 cm"]},{"category":"Sleeping","compare_at_price":null,"description":"A 3-season sleeping bag rated to -5C comfort. 650-fill down, weighs 1.1 kg, compresses to the size of a football.","id":"P007","name":"NightSky Sleeping Bag -5C","price":99.0,"stock":9,"variants":["Regular","Long"]},{"category":"Footwear","compare_at_price":null,"description":"Lightweight trail running shoes with a grippy Vibram outsole and a rock plate. Best for trail and mixed terrain, not for road-only running.","id":"P008","name":"TrailBlaze Running Shoes","price":129.95,"stock":22,"variants":["US 7","US 8","US 9","US 10","US 11","US 12","US 13"]},{"category":"Hydration","compare_at_price":null,"description":"A 1-litre double-wall insulated bottle. Keeps drinks cold for 24 hours or hot for 12 hours. Fits most bike cages and car cup holders.","id":"P009","name":"Summit Insulated Bottle 1L","price":19.99,"stock":120,"variants":["Steel","Sage"]},{"category":"Backpacks","compare_at_price":null,"description":"A compact 20-litre daypack with a padded laptop sleeve (up to 15 inch) and a water bottle pocket. Currently out of stock.","id":"P010","name":"Canyon Daypack 20L","price":54.0,"stock":0,"variants":["Sand","Slate"]},{"category":"Lighting","compare_at_price":39.99,"description":"A 300-lumen headlamp with red-light mode, 3 brightness levels, and up to 60 hours of runtime on low. USB-C rechargeable.","id":"P011","name":"Aurora Headlamp 300lm","price":29.99,"stock":43,"variants":["Black"]},{"category":"Camp Kitchen","compare_at_price":null,"description":"A single-burner portable stove that boils 1 litre of water in about 3 minutes. Works with standard screw-on gas canisters (not included).","id":"P012","name":"Basecamp Portable Stove","price":74.5,"stock":6,"variants":["Single Burner"]}],"shop":{"currency":"USD","name":"Northwind Outdoors","support_email":"support@northwind-outdoors.example","support_hours":"Mon-Fri, 9am-6pm PT"}}
+{
+ "products": [
+  {
+   "id": "7919991488573",
+   "name": "Allpa 50L Adventure Travel Pack - Del Día Dark",
+   "handle": "allpa-50l-adventure-travel-pack-del-dia-dark",
+   "price": 232.5,
+   "compare_at_price": 310.0,
+   "category": "Equipment",
+   "description": "The Allpa Adventure Travel Pack is designed to rack up some serious passport stamps. A contoured back panel and padded tuckable hip straps let you comfortably stroll through city streets and train stations. This carry-on compatible pack keeps you dialed on the go with a spacious main compartment and zippered organizational pockets. And a removable 8L sling bag lets you stash essentials when you ditch your pack on short hikes and museum stops—this sling bag is also the perfect in-flight companion. Identical to our standard Allpa 50L Adventure Travel Pack in features and function, this Del Día Dark version uses deadstock fabrics, making each pack one-of-a-kind.",
+   "variants": [
+    "Del Día Dark"
+   ],
+   "options": [
+    "Del Día Dark"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-u-allpa-50l-adventure-travel-pack-del-dia-dark-f-r.png?v=1789587812",
+   "shopify_url": "https://www.cotopaxi.com/products/allpa-50l-adventure-travel-pack-del-dia-dark",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7919992406077",
+   "name": "Tasra 26L Travel Pack - Del Día",
+   "handle": "tasra-26l-travel-pack-del-dia",
+   "price": 123.75,
+   "compare_at_price": 165.0,
+   "category": "Equipment",
+   "description": "Featuring the same clamshell opening as our Allpa Travel Packs, the Tasra 26L Carry On Travel Pack was designed with organization and easy access in mind. This pack also features a padded laptop sleeve, exterior water bottle pocket, and luggage pass-through strap to make travel days a breeze.",
+   "variants": [
+    "Del Día"
+   ],
+   "options": [
+    "Del Día"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-u-tasra-26l-carry-on-travel-pack-del-dia-f-2-r.png?v=1790876730",
+   "shopify_url": "https://www.cotopaxi.com/products/tasra-26l-travel-pack-del-dia",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "8090278985789",
+   "name": "Allpa 18L Daypack Del Día Light Mode",
+   "handle": "allpa-18l-daypack-light-mode",
+   "price": 97.5,
+   "compare_at_price": 130.0,
+   "category": "Equipment",
+   "description": "Now in a limited edition neutral color. For commuters and travelers, the Allpa 18L Daypack keeps your essentials organized. It features a laptop and tablet sleeve, mesh water bottle pockets, durable fabric, and a pass-through luggage strap to sit upright on a roller.",
+   "variants": [
+    "Del Día Light"
+   ],
+   "options": [
+    "Del Día Light"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-u-allpa-18l-daypack-del-dia-light-f-r.png?v=1795827729",
+   "shopify_url": "https://www.cotopaxi.com/products/allpa-18l-daypack-light-mode",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "8066229829693",
+   "name": "Viaje 45L Travel Duffel",
+   "handle": "viaje-45l-travel-duffel-copy",
+   "price": 112.5,
+   "compare_at_price": 150.0,
+   "category": "Equipment",
+   "description": "Take the scenic route with the Viaje 45L Travel Duffel in tow. Built with durable recycled polyester fabric, the Viaje features plenty of easy-access pockets, a laptop sleeve, and a spacious main compartment. There’s also a luggage pass-through strap on one side, so you can slide it over your roller for smooth airport cruising.",
+   "variants": [
+    "Aster"
+   ],
+   "options": [
+    "Aster"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-S26UViaje45LTravelDuffelAster_F.png?v=1769123048",
+   "shopify_url": "https://www.cotopaxi.com/products/viaje-45l-travel-duffel-copy",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7775318409277",
+   "name": "Coraza Suitcase - Carry On",
+   "handle": "coraza-suitcase-carry-on",
+   "price": 221.25,
+   "compare_at_price": 295.0,
+   "category": "Equipment",
+   "description": "Jet off on a weekend adventure with our Coraza Suitcase, a zippy hard-sided carry-on with a rugged yet lightweight design. Inside, removable packing cubes become a portable closet to make organization easy. The frame, made with recycled polycarbonate, can handle getting roughed up on trains and city streets with replaceable wheels and TSA-approved locks.",
+   "variants": [
+    "Aster",
+    "Blue Spruce",
+    "Cotopaxi Black",
+    "Terra"
+   ],
+   "options": [
+    "Terra",
+    "Aster",
+    "Blue Spruce",
+    "Cotopaxi Black"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/s26-u-coraza-suitcase---carry-on-aster-f.png?v=1771617058",
+   "shopify_url": "https://www.cotopaxi.com/products/coraza-suitcase-carry-on",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7922073796669",
+   "name": "Contiguo Fleece Pullover - Dark Mode - Men's",
+   "handle": "contiguo-encima-fleece-pullover-dark-mode-mens",
+   "price": 105.0,
+   "compare_at_price": 140.0,
+   "category": "Outerwear",
+   "description": "Now in limited edition nighttime neutrals. You won't ever want to take off this 100% recycled midlayer. The Encima Fleece Pullover is a snap-front, lightweight fleece that pairs perfectly with your favorite tee and down jacket, but is also awesome worn solo.",
+   "variants": [
+    "Heather Grey/Ocean / L",
+    "Heather Grey/Ocean / M",
+    "Heather Grey/Ocean / S",
+    "Heather Grey/Ocean / XL",
+    "Heather Grey/Ocean / XXL"
+   ],
+   "options": [
+    "Heather Grey/Ocean",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/2026-holiday-x-instax-s-om-m-dark-mode-encima-0036-r.png?v=1793304806",
+   "shopify_url": "https://www.cotopaxi.com/products/contiguo-encima-fleece-pullover-dark-mode-mens",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7922073894973",
+   "name": "Encima Fleece Pullover - Men's",
+   "handle": "encima-fleece-pullover-mens",
+   "price": 71.25,
+   "compare_at_price": 95.0,
+   "category": "Outerwear",
+   "description": "You won't ever want to take off this 100% recycled midlayer. The Encima Fleece Pullover is a snap-front, lightweight fleece that pairs perfectly with your favorite tee and down jacket, but is also awesome worn solo.",
+   "variants": [
+    "Charcoal/Black / L",
+    "Charcoal/Black / M",
+    "Charcoal/Black / S",
+    "Charcoal/Black / XL",
+    "Charcoal/Black / XXL",
+    "Cinder/Mineral / L",
+    "Cinder/Mineral / M",
+    "Cinder/Mineral / S",
+    "Cinder/Mineral / XL",
+    "Cinder/Mineral / XXL",
+    "Log Cabin/Indigo / L",
+    "Log Cabin/Indigo / M",
+    "Log Cabin/Indigo / S",
+    "Log Cabin/Indigo / XL",
+    "Log Cabin/Indigo / XXL",
+    "Whiskey/Acai / L",
+    "Whiskey/Acai / M",
+    "Whiskey/Acai / S",
+    "Whiskey/Acai / XL",
+    "Whiskey/Acai / XXL"
+   ],
+   "options": [
+    "Log Cabin/Indigo",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL",
+    "Cinder/Mineral",
+    "Charcoal/Black",
+    "Whiskey/Acai"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-m-encima-fleece-pullover-charcoal-and-black-01-r.png?v=1784311671",
+   "shopify_url": "https://www.cotopaxi.com/products/encima-fleece-pullover-mens",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7804261040189",
+   "name": "Fuego Max Down Vest - Men's",
+   "handle": "fuego-max-down-vest-mens-1",
+   "price": 88.0,
+   "compare_at_price": 220.0,
+   "category": "Outerwear",
+   "description": "Like our fan-favorite Fuego, just with more puff and more warmth, the Fuego Max Down Vest provides toasty core warmth on windy summits and dog walks at dawn. It’s wind- and water-resistant, with spacious hand and chest pockets to stash a phone, hand warmers, or an extra set of gloves. Description An even warmer version of our fan-favorite Fuego Vest How it fits Regular Fit Features Wider baffles for extra warmth 2 zippered hand pockes 2 interior dump pockets Zippered chest pocket Packs into interior pocket Locker loop Adjustable hem with bungee & cordlock Materials Shell: 100% recycled nylon (37gsm) Lining: 100% recycled nylon (37gsm) Insulation: 800-fill responsibly sourced down",
+   "variants": [
+    "Bronze/Deep Sea / L",
+    "Bronze/Deep Sea / M",
+    "Bronze/Deep Sea / S",
+    "Bronze/Deep Sea / XL",
+    "Bronze/Deep Sea / XXL",
+    "Cotopaxi Cinder / L",
+    "Cotopaxi Cinder / M",
+    "Cotopaxi Cinder / S",
+    "Cotopaxi Cinder / XL",
+    "Cotopaxi Cinder / XXL",
+    "Woods/Fatigue / L",
+    "Woods/Fatigue / M",
+    "Woods/Fatigue / S",
+    "Woods/Fatigue / XL",
+    "Woods/Fatigue / XXL"
+   ],
+   "options": [
+    "Woods/Fatigue",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL",
+    "Bronze/Deep Sea",
+    "Cotopaxi Cinder"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-F25MFuegoMaxDownVestBronzeandDeepSea_002.png?v=1755883562",
+   "shopify_url": "https://www.cotopaxi.com/products/fuego-max-down-vest-mens-1",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7906645966909",
+   "name": "Impermeo 3L Hooded Shell Jacket - Men's",
+   "handle": "impermeo-3l-hooded-shell-jacket-mens-2",
+   "price": 135.0,
+   "compare_at_price": 225.0,
+   "category": "Outerwear",
+   "description": "Built for the unexpected, the Impermeo 3L Hooded Jacket is a burly shell for coastal hikes and summer thunderstorms alike. Fully seam-sealed, three-layer protection fights off the elements, while two-way stretch keeps you cruising along the trail. Built-in adjustability lets you dial the fit for maximum protection, and the whole thing packs into a pocket for easy storage when the sun pokes through. Description Afternoon storms are no match for our most technical trail shell How it fits Regular Fit Features Fully seam sealed for complete protection Aquaguard centerfront opening 2-way stretch designed for movement 2 secure hand pockets & 1 secure chest pocket Packable (packs into wearer's right hand pocket) Internal storm flap at center front Pit zippers for easy venting Laminated visor in hood Materials Face: 100% rPET (recycled post-consumer plastic waste) Back: 100% Polyester single jersey",
+   "variants": [
+    "Malachite / L",
+    "Malachite / M",
+    "Malachite / S",
+    "Malachite / XL",
+    "Malachite / XXL"
+   ],
+   "options": [
+    "Malachite",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200_png-S26_M_Impermeo_3L_Hooded_Shell_Jacket_Malachite_01.png?v=1769192688",
+   "shopify_url": "https://www.cotopaxi.com/products/impermeo-3l-hooded-shell-jacket-mens-2",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7957759033405",
+   "name": "Sombra Sun Hoodie - Men's",
+   "handle": "sombra-sun-hoodie-mens-6",
+   "price": 52.5,
+   "compare_at_price": 75.0,
+   "category": "Apparel",
+   "description": "A classic fit plus UPF 50+ sun protection makes the Sombra Sun Hoodie perfect for throwing over a t-shirt when high noon approaches. A sunny adventure staple with UPF 50+ protection",
+   "variants": [
+    "Azure / L",
+    "Azure / M",
+    "Azure / S",
+    "Azure / XL",
+    "Azure / XXL",
+    "Malachite / L",
+    "Malachite / M",
+    "Malachite / S",
+    "Malachite / XL",
+    "Malachite / XXL"
+   ],
+   "options": [
+    "Malachite",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL",
+    "Azure"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/s26-m-sombra-sun-hoodie-azure-01_d61bb38c-876f-458e-917b-5a22b2ee8344.png?v=1772062031",
+   "shopify_url": "https://www.cotopaxi.com/products/sombra-sun-hoodie-mens-6",
+   "vendor": "Cotopaxi-Amigos-24"
+  },
+  {
+   "id": "7919991750717",
+   "name": "Cotopaxi Camera Shoulder Bag - Del Día",
+   "handle": "cotopaxi-camera-shoulder-bag-del-dia",
+   "price": 37.5,
+   "compare_at_price": 50.0,
+   "category": "Equipment",
+   "description": "Built around the instax mini 13™, this bag keeps your camera protected and within reach, whether you’re hiking in, headed downtown, or detouring somewhere unplanned.",
+   "variants": [
+    "Del Día"
+   ],
+   "options": [
+    "Del Día"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-u-cotopaxi-camera-shoulder-bag-del-dia-a2-r_1f87d74e-91de-4ae3-b4c1-fb246a81d37a.png?v=1793133070",
+   "shopify_url": "https://www.cotopaxi.com/products/cotopaxi-camera-shoulder-bag-del-dia",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "8021012971581",
+   "name": "Teca Fleece Beanie",
+   "handle": "teca-fleece-beanie-4",
+   "price": 10.0,
+   "compare_at_price": 25.0,
+   "category": "Accessories",
+   "description": "We took the coziness and resourcefulness of our bestselling Teca Fleece and turned it into a beanie for chillier days.",
+   "variants": [
+    "Deep Sea Stripes",
+    "Jam Stripes",
+    "Nutmeg Stripes"
+   ],
+   "options": [
+    "Deep Sea Stripes",
+    "Jam Stripes",
+    "Nutmeg Stripes"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-F25UTecaFleeceBeanieNutmegStripes_F.png?v=1755893322",
+   "shopify_url": "https://www.cotopaxi.com/products/teca-fleece-beanie-4",
+   "vendor": "F24-Semiannual"
+  },
+  {
+   "id": "7804268511293",
+   "name": "Allpa 35L Travel Pack",
+   "handle": "allpa-35l-travel-pack-7",
+   "price": 157.5,
+   "compare_at_price": 225.0,
+   "category": "Equipment",
+   "description": "Our newly redesigned Allpa 35L reflects our quest for pack perfection. While all the customer-favorite features of our bestselling Allpas remain, we’ve made a few game-changing updates. New features include better weight distribution and air mesh shoulder straps for an ultra-comfortable carry, an exterior stretch water bottle pocket, and a luggage pass-through strap that easily slides over the handle of a roller bag (like our Allpa Roller Bags). Most importantly, our Allpas are now made with 100% recycled fabrics. backpack travel carryon both, no Description The ultimate adventure travel pack. Carry-on ready, feature-packed, and built to endure a lifetime of exploration. Designed for Week-long adventures, cross-country road trips, small town getaways Trip Length 3-5 days Carry on compatibility Carry on Features Roller bag-compatible pass-through strap on back Carry-on compatible Suitcase-style, full-wrap zipper opening on main compartment 15\" padded laptop and tablet sleeve Stretch water bottle pocket Water-resistant design. A water-resistant TPU-coated shell paired with a PFAS-free C0 DWR finish and PU backing sheds light rain, snow, and spills. Dimensions 22\" x 12\" x 10\" Weight 2 lb 15 oz",
+   "variants": [
+    "Blue Smoke",
+    "Bronze"
+   ],
+   "options": [
+    "Blue Smoke",
+    "Bronze"
+   ],
+   "in_stock": false,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-S25Allpa35LTravelPackBlueSmoke_F.png?v=1753891038",
+   "shopify_url": "https://www.cotopaxi.com/products/allpa-35l-travel-pack-7",
+   "vendor": "Cotopaxi-Allpa"
+  },
+  {
+   "id": "7804256223293",
+   "name": "Fuego Down Hooded Jacket - Men's",
+   "handle": "fuego-down-hooded-jacket-mens-1",
+   "price": 118.0,
+   "compare_at_price": 295.0,
+   "category": "Outerwear",
+   "description": "Our iconic down jacket now features a 100% recycled DWR-finished shell and the same responsibly sourced 800-fill down you know and love. With an improved fit, this jacket is one you’ll never want to take it off. Fuego is the jacket we turn to year-round, from summer camping to winter wandering. Description A classic down jacket made from recycled fabric with year-round versatility How it fits Regular Fit Features Scuba hood for secure fit 2 zippered hand pockets 2 interior dump pockets Improved elastic binding for better fit Packs into internal pocket Adjustable hem with bungee & cordlock Materials Shell: 100% recycled nylon (37gsm) Lining: 100% recycled nylon (37gsm) Insulation: 800-fill responsibly sourced down",
+   "variants": [
+    "Bronze/Gold / L",
+    "Bronze/Gold / M",
+    "Bronze/Gold / S",
+    "Bronze/Gold / XL",
+    "Bronze/Gold / XXL",
+    "Cinder Stripes / L",
+    "Cinder Stripes / M",
+    "Cinder Stripes / S",
+    "Cinder Stripes / XL",
+    "Cinder Stripes / XXL",
+    "Deep Sea Stripes / L",
+    "Deep Sea Stripes / M",
+    "Deep Sea Stripes / S",
+    "Deep Sea Stripes / XL",
+    "Deep Sea Stripes / XXL",
+    "Nutmeg Stripes / L",
+    "Nutmeg Stripes / M",
+    "Nutmeg Stripes / S",
+    "Nutmeg Stripes / XL",
+    "Nutmeg Stripes / XXL"
+   ],
+   "options": [
+    "Bronze/Gold",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL",
+    "Nutmeg Stripes",
+    "Deep Sea Stripes",
+    "Cinder Stripes"
+   ],
+   "in_stock": false,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-F25MFuegoDownHoodedJacketBronzeandGold_002.png?v=1755722529",
+   "shopify_url": "https://www.cotopaxi.com/products/fuego-down-hooded-jacket-mens-1",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7804217032765",
+   "name": "Allpa X 1.5L Hip Pack",
+   "handle": "allpa-x-1-5l-hip-pack-3",
+   "price": 42.0,
+   "compare_at_price": 60.0,
+   "category": "Packs",
+   "description": "Designed for life in go-mode, the Allpa X Hip Pack 1.5L is the perfect travel companion, whether you’re trekking through the airport, the city, or the rainforest. When it’s time to consolidate your gear, it fits inside the top pocket of an Allpa 35L or 42L. Also available in 3L. hippack travel, everyday both, no Description Explore hands-free with this hip pack made from 100% recycled fabrics. Designed for Sightseeing, festivals, urban exploration Trip Length Daily essentials Carry on compatibility Personal item Features Large opening for easy access Side compression straps Large main compartment with two-way zipper Fits perfectly inside top pocket of Allpa 35L & 42L Water-resistant design. TPU-coated shell plus a PFAS-free C0 DWR finish and PU backing on the remaining fabric. Dimensions 9\" x 4\" x 5\" Weight 7 oz",
+   "variants": [
+    "Blue Smoke/Dusk",
+    "Bronze",
+    "Fig"
+   ],
+   "options": [
+    "Fig",
+    "Bronze",
+    "Blue Smoke/Dusk"
+   ],
+   "in_stock": false,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-S25AllpaX1.5LHipPackBlueSmokeAndDusk_F.png?v=1769187922",
+   "shopify_url": "https://www.cotopaxi.com/products/allpa-x-1-5l-hip-pack-3",
+   "vendor": "Cotopaxi-Accessory"
+  },
+  {
+   "id": "7919992602685",
+   "name": "Viaje 9L Shoulder Bag - Del Día Dark",
+   "handle": "viaje-9l-shoulder-bag-del-dia-dark",
+   "price": 60.0,
+   "compare_at_price": 80.0,
+   "category": "Equipment",
+   "description": "Now in limited edition Del Día Dark deadstock fabric, making each bag one of a kind. Why is the Viaje 9L Shoulder Bag our new favorite travel accessory? The water bottle pockets, bungee on the bottom for extra layers, internal divider, and organizer pockets perfect for your phone, film camera, and a snack might have something to do with it.",
+   "variants": [
+    "Del Día Dark"
+   ],
+   "options": [
+    "Del Día Dark"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-u-viaje-9l-shoulder-bag-del-dia-dark-lightweight-lf-r.png?v=1789768484",
+   "shopify_url": "https://www.cotopaxi.com/products/viaje-9l-shoulder-bag-del-dia-dark",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7919991881789",
+   "name": "Empacable 16L Daypack",
+   "handle": "empacable-16l-daypack",
+   "price": 56.25,
+   "compare_at_price": 75.0,
+   "category": "Equipment",
+   "description": "For strolling around town or across the globe, the Empacable 16L Daypack is your new favorite pack. Taking Empacable along anywhere is as breezy as the fabric itself—it's super lightweight and 100% recycled, so it's easy to stuff away and pop back out in a cinch.",
+   "variants": [
+    "Acai",
+    "Cotopaxi Black",
+    "Log Cabin"
+   ],
+   "options": [
+    "Acai",
+    "Cotopaxi Black",
+    "Log Cabin"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-u-empacable-16l-daypack-acai-f-r.png?v=1784652476",
+   "shopify_url": "https://www.cotopaxi.com/products/empacable-16l-daypack",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7775318474813",
+   "name": "Coraza Suitcase - Medium Checked",
+   "handle": "coraza-suitcase-medium-checked",
+   "price": 258.75,
+   "compare_at_price": 345.0,
+   "category": "Equipment",
+   "description": "Jet off on your next adventure with all your gear stashed in the Coraza Suitcase, our first four-wheel checked roller. Inside, removable packing cubes become a portable closet, and the included laundry bag makes organization easy. The frame, made with recycled polycarbonate, can handle getting roughed up on trains and city streets with replaceable wheels and TSA-approved locks.",
+   "variants": [
+    "Blue Spruce",
+    "Cotopaxi Black"
+   ],
+   "options": [
+    "Cotopaxi Black",
+    "Blue Spruce"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/s26-u-coraza-suitcase---medium-checked-blue-spruce-f.png?v=1771617009",
+   "shopify_url": "https://www.cotopaxi.com/products/coraza-suitcase-medium-checked",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7957771321405",
+   "name": "Cielo Rain Jacket - Women's",
+   "handle": "cielo-rain-jacket-womens-7",
+   "price": 93.0,
+   "compare_at_price": 155.0,
+   "category": "Apparel",
+   "description": "The Cielo is a unique take on the traditional outdoor rain jacket. It's not just the Cielo's design that makes it celestial—in keeping with our Gear for Good promise, this rain jacket is made from PFC-free recycled materials so you can stay dry on rainy days without unwanted chemicals. The Cielo keeps you dry during days in town or on the trail Throw on this eco-friendly rain jacket and go anywhere, rain or shine Description Retro-inspired rainwear made from PFC-free recycled materials How it fits Regular Fit Features Full seam taping keeps water out One-touch hood adjustment 2 zippered hand pockets Zippered chest pocket Hook-and-loop cuff adjustment Encased elastic at hem for a secure fit Materials Shell: 100% recycled polyester (215gsm) Woven overlay/chest pocket: 85% nylon, 15% spandex (148gsm)",
+   "variants": [
+    "Chimayo/Grapefruit / 1X",
+    "Chimayo/Grapefruit / 2X",
+    "Chimayo/Grapefruit / 3X",
+    "Chimayo/Grapefruit / 4X",
+    "Chimayo/Grapefruit / L",
+    "Chimayo/Grapefruit / M",
+    "Chimayo/Grapefruit / S",
+    "Chimayo/Grapefruit / XL",
+    "Chimayo/Grapefruit / XS",
+    "Chimayo/Grapefruit / XXS",
+    "Tide Pool/Surf / L",
+    "Tide Pool/Surf / M",
+    "Tide Pool/Surf / S",
+    "Tide Pool/Surf / XL",
+    "Tide Pool/Surf / XS",
+    "Tide Pool/Surf / XXS"
+   ],
+   "options": [
+    "Tide Pool/Surf",
+    "XXS",
+    "XS",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "Chimayo/Grapefruit",
+    "1X",
+    "2X",
+    "3X",
+    "4X"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-S26WCieloRainJacketChimayoandGrapefruit_0146.png?v=1769034965",
+   "shopify_url": "https://www.cotopaxi.com/products/cielo-rain-jacket-womens-7",
+   "vendor": "Cotopaxi-Amigos-24"
+  },
+  {
+   "id": "7920574464061",
+   "name": "Encima Fleece Pullover - Women's",
+   "handle": "encima-fleece-pullover-womens",
+   "price": 71.25,
+   "compare_at_price": 95.0,
+   "category": "Outerwear",
+   "description": "You won't ever want to take off this 100% recycled midlayer. The Encima Fleece Pullover is a snap-front, lightweight fleece that pairs perfectly with your favorite tee and down jacket, but is also awesome worn solo.",
+   "variants": [
+    "Cinder/Charcoal / 1X",
+    "Cinder/Charcoal / 2X",
+    "Cinder/Charcoal / 3X",
+    "Cinder/Charcoal / 4X",
+    "Cinder/Charcoal / L",
+    "Cinder/Charcoal / M",
+    "Cinder/Charcoal / S",
+    "Cinder/Charcoal / XL",
+    "Cinder/Charcoal / XS",
+    "Deep Ocean/Firefly / 1X",
+    "Deep Ocean/Firefly / 2X",
+    "Deep Ocean/Firefly / 3X",
+    "Deep Ocean/Firefly / 4X",
+    "Deep Ocean/Firefly / L",
+    "Deep Ocean/Firefly / M",
+    "Deep Ocean/Firefly / S",
+    "Deep Ocean/Firefly / XL",
+    "Deep Ocean/Firefly / XS",
+    "Log Cabin/Chalk / 1X",
+    "Log Cabin/Chalk / 2X",
+    "Log Cabin/Chalk / 3X",
+    "Log Cabin/Chalk / 4X",
+    "Log Cabin/Chalk / L",
+    "Log Cabin/Chalk / M",
+    "Log Cabin/Chalk / S",
+    "Log Cabin/Chalk / XL",
+    "Log Cabin/Chalk / XS",
+    "Mystic/Honeycomb / 1X",
+    "Mystic/Honeycomb / 2X",
+    "Mystic/Honeycomb / 3X",
+    "Mystic/Honeycomb / 4X",
+    "Mystic/Honeycomb / L",
+    "Mystic/Honeycomb / M",
+    "Mystic/Honeycomb / S",
+    "Mystic/Honeycomb / XL",
+    "Mystic/Honeycomb / XS",
+    "Slate/Chalk / 1X",
+    "Slate/Chalk / 2X",
+    "Slate/Chalk / 3X",
+    "Slate/Chalk / 4X",
+    "Slate/Chalk / L",
+    "Slate/Chalk / M",
+    "Slate/Chalk / S",
+    "Slate/Chalk / XL",
+    "Slate/Chalk / XS"
+   ],
+   "options": [
+    "Log Cabin/Chalk",
+    "XS",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "1X",
+    "2X",
+    "3X",
+    "4X",
+    "Cinder/Charcoal",
+    "Deep Ocean/Firefly",
+    "Slate/Chalk",
+    "Mystic/Honeycomb"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-w-encima-fleece-pullover-log-cabin-and-chalk-01-r.png?v=1784140033",
+   "shopify_url": "https://www.cotopaxi.com/products/encima-fleece-pullover-womens",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7958386737213",
+   "name": "Rayu Rain Jacket - Men's",
+   "handle": "rayu-rain-jacket-mens-1",
+   "price": 75.0,
+   "compare_at_price": 125.0,
+   "category": "Outerwear",
+   "description": "A tried and true rain shell built for slick city streets, the Rayu Rain Jacket has you covered around town. With two zippered hand pockets and a cinchable hood, this fully waterproof shell has all the features you need and none that you don’t.",
+   "variants": [
+    "Steel Blue/Everglade / L",
+    "Steel Blue/Everglade / M",
+    "Steel Blue/Everglade / S",
+    "Steel Blue/Everglade / XL",
+    "Steel Blue/Everglade / XS",
+    "Steel Blue/Everglade / XXL",
+    "Steel Blue/Everglade / XXXL"
+   ],
+   "options": [
+    "Steel Blue/Everglade",
+    "XS",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL",
+    "XXXL"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-S26MRayuRainJacketSteelBlueandEverglade_01.png?v=1769462700",
+   "shopify_url": "https://www.cotopaxi.com/products/rayu-rain-jacket-mens-1",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7958384083005",
+   "name": "Pulso Tech T-Shirt - Men's",
+   "handle": "pulso-tech-t-shirt-mens-1",
+   "price": 38.5,
+   "compare_at_price": 55.0,
+   "category": "Sportswear",
+   "description": "Your go-to t-shirt for all things outside, the Pulso Tech T-Shirt is a technical top ready for action. Made from a recycled polyester-spandex blend, this shirt features perforated fabric for breathability on the hottest summer days. And with UPF 50+ sun protection, this basic t-shirt is anything but.",
+   "variants": [
+    "Fatigue / L",
+    "Fatigue / M",
+    "Fatigue / S",
+    "Fatigue / XL",
+    "Fatigue / XXL"
+   ],
+   "options": [
+    "Fatigue",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/s26-m-pulso-tech-t-shirt-fatigue-1524.png?v=1772056255",
+   "shopify_url": "https://www.cotopaxi.com/products/pulso-tech-t-shirt-mens-1",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7958388310077",
+   "name": "Solta Long-Sleeve Sun Shirt - Men's",
+   "handle": "solta-long-sleeve-sun-shirt-mens-1",
+   "price": 51.0,
+   "compare_at_price": 85.0,
+   "category": "Sportswear",
+   "description": "From desert hikes to dense rainforests, the Solta Long-Sleeve Sun Shirt is ready for a trip off the beaten path. With built-in UPF 50+ protection, quick-dry recycled nylon fabric, and back ventilation for breathability, this shirt keeps you comfortable wherever your trail leads. Chest pockets stash smaller essentials and your sunnies, thanks to a dedicated sunglass holder.",
+   "variants": [
+    "Everglade / L",
+    "Everglade / M",
+    "Everglade / S",
+    "Everglade / XL",
+    "Everglade / XXL",
+    "Husk / L",
+    "Husk / M",
+    "Husk / S",
+    "Husk / XL",
+    "Husk / XXL"
+   ],
+   "options": [
+    "Husk",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL",
+    "Everglade"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/s26-m-solta-long-sleeve-sun-shirt-husk-01.png?v=1772493709",
+   "shopify_url": "https://www.cotopaxi.com/products/solta-long-sleeve-sun-shirt-mens-1",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7958359474237",
+   "name": "Ambato Everyday Pant - Men's",
+   "handle": "ambato-everyday-pant-mens",
+   "price": 57.0,
+   "compare_at_price": 95.0,
+   "category": "Sportswear",
+   "description": "Whether you’re taking meetings or meeting the crew for happy hour, the Ambato Pants are our favorite everyday pants. Made with a mix of soft yet sturdy cotton and a touch of spandex, these pants feature a hidden rear zip pocket for stashing a phone or wallet, plus two-way stretch for easy moving while cruising through town. Description Everyday cotton pants for the office or weekend with a hidden rear zip pocket and two-way stretch. How it fits Relaxed fit with a tapered leg and a 32\" inseam Features 2 front pockets & 2 rear pockets 1 hidden secure zippered rear pocket 2-way stretch Numeric sizing for the perfect fit Materials 98% Better Cotton Initiative cotton, 2% spandex (215gsm)",
+   "variants": [
+    "Khaki / 30",
+    "Khaki / 32",
+    "Khaki / 33",
+    "Khaki / 34",
+    "Khaki / 35",
+    "Khaki / 36",
+    "Khaki / 38",
+    "Khaki / 40",
+    "Sepia / 30",
+    "Sepia / 32",
+    "Sepia / 33",
+    "Sepia / 34",
+    "Sepia / 35",
+    "Sepia / 36",
+    "Sepia / 38",
+    "Sepia / 40"
+   ],
+   "options": [
+    "Khaki",
+    "30",
+    "32",
+    "33",
+    "34",
+    "35",
+    "36",
+    "38",
+    "40",
+    "Sepia"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-S26MAmbatoPantKhaki_01_e0024b07-3c44-48a7-961d-c4bddfb9e978.png?v=1769621043",
+   "shopify_url": "https://www.cotopaxi.com/products/ambato-everyday-pant-mens",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7958335062077",
+   "name": "Brinco 7\" Short - Solid - Men's",
+   "handle": "brinco-7-short-solid-mens-3",
+   "price": 45.0,
+   "compare_at_price": 75.0,
+   "category": "Apparel",
+   "description": "For active days hiking, bouldering, swimming, and hanging out around the campfire, you only need one short: the unmistakably retro Brinco. Also available in a 5” inseam and in Women’s.",
+   "variants": [
+    "Malachite / L",
+    "Malachite / M",
+    "Malachite / S",
+    "Malachite / XL",
+    "Malachite / XXL"
+   ],
+   "options": [
+    "Malachite",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/s26-m-brinco-7-short---solid-malachite-01.png?v=1771627003",
+   "shopify_url": "https://www.cotopaxi.com/products/brinco-7-short-solid-mens-3",
+   "vendor": "Cotopaxi-Amigos-24"
+  },
+  {
+   "id": "7958378446909",
+   "name": "Losdos Romper - Women's",
+   "handle": "losdos-romper-womens-1",
+   "price": 66.0,
+   "compare_at_price": 110.0,
+   "category": "Sportswear",
+   "description": "Hikes, brews, or summit picnics—the Losdos Romper can handle it all. This trail-to-town romper merges style and utility, with a stretchy and breathable recycled polyester and spandex construction, and spacious cargo pockets to stash snacks or devices. The center front zip makes for easy on and off, and the adjustable waistline lets you switch up your fit.",
+   "variants": [
+    "Azure / L",
+    "Azure / M",
+    "Azure / S",
+    "Azure / XL",
+    "Azure / XS",
+    "Mineral / L",
+    "Mineral / M",
+    "Mineral / S",
+    "Mineral / XL",
+    "Mineral / XS"
+   ],
+   "options": [
+    "Azure",
+    "XS",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "Mineral"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/s26-w-losdos-romper-azure-1494.png?v=1772039889",
+   "shopify_url": "https://www.cotopaxi.com/products/losdos-romper-womens-1",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7922846335037",
+   "name": "Cotopaxi Crew Sweater - Men's",
+   "handle": "cotopaxi-crew-sweater-mens",
+   "price": 112.5,
+   "compare_at_price": 150.0,
+   "category": "Sportswear",
+   "description": "",
+   "variants": [
+    "Mineral/Pebble / L",
+    "Mineral/Pebble / M",
+    "Mineral/Pebble / S",
+    "Mineral/Pebble / XL",
+    "Mineral/Pebble / XXL",
+    "Ocean/Indigo / L",
+    "Ocean/Indigo / M",
+    "Ocean/Indigo / S",
+    "Ocean/Indigo / XL",
+    "Ocean/Indigo / XXL"
+   ],
+   "options": [
+    "Mineral/Pebble",
+    "S",
+    "M",
+    "L",
+    "XL",
+    "XXL",
+    "Ocean/Indigo"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-m-cotopaxi-crew-sweater-ocean-and-indigo-01-r-1.png?v=1787001458",
+   "shopify_url": "https://www.cotopaxi.com/products/cotopaxi-crew-sweater-mens",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "8021034238013",
+   "name": "Teca Fleece Scarf",
+   "handle": "teca-fleece-scarf-4",
+   "price": 18.0,
+   "compare_at_price": 30.0,
+   "category": "Accessories",
+   "description": "We channeled the coziness and resourcefulness of our bestselling Teca Fleece into a color-blocked scarf that even comes with a handy zippered pocket.",
+   "variants": [
+    "Deep Sea",
+    "Jam",
+    "Nutmeg"
+   ],
+   "options": [
+    "Deep Sea",
+    "Nutmeg",
+    "Jam"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/1200x1200png-F25UTecaFleeceScarfDeepSea_F.png?v=1755875004",
+   "shopify_url": "https://www.cotopaxi.com/products/teca-fleece-scarf-4",
+   "vendor": "F24-Semiannual"
+  },
+  {
+   "id": "7958410166333",
+   "name": "Zen Garden Tech 5-Panel Hat",
+   "handle": "zen-garden-tech-5-panel-hat-1",
+   "price": 24.0,
+   "compare_at_price": 40.0,
+   "category": "Apparel Accessories",
+   "description": "That 5-panel silhouette you love with the features you need for active pursuits in the summer sun.",
+   "variants": [
+    "Azure",
+    "Husk"
+   ],
+   "options": [
+    "Azure",
+    "Husk"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/s26-u-zen-garden-tech-5-panel-hat-azure-f.png?v=1771942661",
+   "shopify_url": "https://www.cotopaxi.com/products/zen-garden-tech-5-panel-hat-1",
+   "vendor": "Cotopaxi"
+  },
+  {
+   "id": "7922639306813",
+   "name": "Mt. Cotopaxi T-Shirt - Women's",
+   "handle": "mt-cotopaxi-t-shirt-womens",
+   "price": 26.25,
+   "compare_at_price": 35.0,
+   "category": "Graphics",
+   "description": "",
+   "variants": [
+    "Mystic / L",
+    "Mystic / M",
+    "Mystic / S",
+    "Mystic / XL",
+    "Mystic / XS"
+   ],
+   "options": [
+    "Mystic",
+    "XS",
+    "S",
+    "M",
+    "L",
+    "XL"
+   ],
+   "in_stock": true,
+   "image_url": "https://cdn.shopify.com/s/files/1/0281/7544/files/f26-w-mt.-cotopaxi-t-shirt-mystic-01-r.png?v=1786397724",
+   "shopify_url": "https://www.cotopaxi.com/products/mt-cotopaxi-t-shirt-womens",
+   "vendor": "Cotopaxi"
+  }
+ ],
+ "shop": {
+  "name": "Cotopaxi",
+  "currency": "USD",
+  "website": "https://www.cotopaxi.com",
+  "returns_portal": "https://returns.cotopaxi.com"
+ }
+}

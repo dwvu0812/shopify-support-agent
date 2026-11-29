@@ -1,1 +1,183 @@
-{"orders":[{"carrier":"UPS","customer":"Emma","delivered_date":"2026-11-20","estimated_delivery":"2026-11-20","id":"1001","items":[{"name":"Trailhead Hiking Backpack 40L","price":89.99,"product_id":"P001","qty":1}],"placed_date":"2026-11-14","status":"delivered","total":89.99,"tracking_number":"1Z999AA10123456784"},{"carrier":"FedEx","customer":"Liam","delivered_date":null,"estimated_delivery":"2026-11-28","id":"1002","items":[{"name":"Summit 2-Person Tent","price":149.0,"product_id":"P002","qty":1},{"name":"Aurora Headlamp 300lm","price":29.99,"product_id":"P011","qty":2}],"placed_date":"2026-11-22","status":"shipped","total":208.98,"tracking_number":"784512369014"},{"carrier":null,"customer":"Sofia","delivered_date":null,"estimated_delivery":"2026-12-02","id":"1003","items":[{"name":"RidgeLine Waterproof Jacket","price":119.5,"product_id":"P003","qty":1}],"placed_date":"2026-11-24","status":"processing","total":119.5,"tracking_number":null},{"carrier":"USPS","customer":"Noah","delivered_date":"2026-11-16","estimated_delivery":"2026-11-17","id":"1004","items":[{"name":"NightSky Sleeping Bag -5C","price":99.0,"product_id":"P007","qty":1}],"placed_date":"2026-11-10","status":"delivered","total":99.0,"tracking_number":"9400111899562538471123"},{"carrier":"UPS","customer":"Ava","delivered_date":null,"estimated_delivery":"2026-11-27","id":"1005","items":[{"name":"TrailBlaze Running Shoes","price":129.95,"product_id":"P008","qty":1},{"name":"Summit Insulated Bottle 1L","price":19.99,"product_id":"P009","qty":1}],"placed_date":"2026-11-23","status":"shipped","total":149.94,"tracking_number":"1Z999AA10123456790"},{"carrier":null,"customer":"Mason","delivered_date":null,"estimated_delivery":null,"id":"1006","items":[{"name":"Basecamp Portable Stove","price":74.5,"product_id":"P012","qty":1}],"placed_date":"2026-11-19","status":"cancelled","total":74.5,"tracking_number":null},{"carrier":"FedEx","customer":"Mia","delivered_date":null,"estimated_delivery":"2026-11-26","id":"1007","items":[{"name":"Campfire Enamel Mug Set (4-pack)","price":24.99,"product_id":"P005","qty":1}],"placed_date":"2026-11-21","status":"out_for_delivery","total":24.99,"tracking_number":"784512369021"},{"carrier":null,"customer":"Lucas","delivered_date":null,"estimated_delivery":"2026-12-03","id":"1008","items":[{"name":"Trekker Trekking Poles (pair)","price":59.99,"product_id":"P006","qty":1},{"name":"Summit Insulated Bottle 1L","price":19.99,"product_id":"P009","qty":2}],"placed_date":"2026-11-25","status":"processing","total":99.97,"tracking_number":null}]}
+{
+  "note": "TEST ORDERS ONLY \u2014 fictional customers, real Cotopaxi products at real prices fetched 2026-11-28. These are NOT real customer orders.",
+  "orders": [
+    {
+      "id": "1001",
+      "customer": "Emma",
+      "status": "delivered",
+      "placed_date": "2026-11-14",
+      "estimated_delivery": "2026-11-20",
+      "delivered_date": "2026-11-20",
+      "carrier": "UPS",
+      "tracking_number": "1Z999AA10123456784",
+      "items": [
+        {
+          "product_id": "7919991488573",
+          "name": "Allpa 50L Adventure Travel Pack - Del D\u00eda Dark",
+          "price": 232.5,
+          "qty": 1
+        }
+      ],
+      "total": 232.5,
+      "test_order": true
+    },
+    {
+      "id": "1002",
+      "customer": "Liam",
+      "status": "shipped",
+      "placed_date": "2026-11-22",
+      "estimated_delivery": "2026-11-28",
+      "delivered_date": null,
+      "carrier": "FedEx",
+      "tracking_number": "784512369014",
+      "items": [
+        {
+          "product_id": "7919992406077",
+          "name": "Tasra 26L Travel Pack - Del D\u00eda",
+          "price": 123.75,
+          "qty": 1
+        },
+        {
+          "product_id": "7919991750717",
+          "name": "Cotopaxi Camera Shoulder Bag - Del D\u00eda",
+          "price": 37.5,
+          "qty": 1
+        }
+      ],
+      "total": 161.25,
+      "test_order": true
+    },
+    {
+      "id": "1003",
+      "customer": "Sofia",
+      "status": "processing",
+      "placed_date": "2026-11-24",
+      "estimated_delivery": "2026-12-02",
+      "delivered_date": null,
+      "carrier": null,
+      "tracking_number": null,
+      "items": [
+        {
+          "product_id": "7906645966909",
+          "name": "Impermeo 3L Hooded Shell Jacket - Men's",
+          "price": 135.0,
+          "qty": 1
+        }
+      ],
+      "total": 135.0,
+      "test_order": true
+    },
+    {
+      "id": "1004",
+      "customer": "Noah",
+      "status": "delivered",
+      "placed_date": "2026-11-10",
+      "estimated_delivery": "2026-11-17",
+      "delivered_date": "2026-11-16",
+      "carrier": "USPS",
+      "tracking_number": "9400111899562538471123",
+      "items": [
+        {
+          "product_id": "7922073894973",
+          "name": "Encima Fleece Pullover - Men's",
+          "price": 71.25,
+          "qty": 1
+        }
+      ],
+      "total": 71.25,
+      "test_order": true
+    },
+    {
+      "id": "1005",
+      "customer": "Ava",
+      "status": "shipped",
+      "placed_date": "2026-11-23",
+      "estimated_delivery": "2026-11-27",
+      "delivered_date": null,
+      "carrier": "UPS",
+      "tracking_number": "1Z999AA10123456790",
+      "items": [
+        {
+          "product_id": "7804261040189",
+          "name": "Fuego Max Down Vest - Men's",
+          "price": 88.0,
+          "qty": 1
+        },
+        {
+          "product_id": "8021012971581",
+          "name": "Teca Fleece Beanie",
+          "price": 10.0,
+          "qty": 1
+        }
+      ],
+      "total": 98.0,
+      "test_order": true
+    },
+    {
+      "id": "1006",
+      "customer": "Mason",
+      "status": "cancelled",
+      "placed_date": "2026-11-19",
+      "estimated_delivery": null,
+      "delivered_date": null,
+      "carrier": null,
+      "tracking_number": null,
+      "items": [
+        {
+          "product_id": "8066229829693",
+          "name": "Viaje 45L Travel Duffel",
+          "price": 112.5,
+          "qty": 1
+        }
+      ],
+      "total": 112.5,
+      "test_order": true
+    },
+    {
+      "id": "1007",
+      "customer": "Mia",
+      "status": "out_for_delivery",
+      "placed_date": "2026-11-21",
+      "estimated_delivery": "2026-11-26",
+      "delivered_date": null,
+      "carrier": "FedEx",
+      "tracking_number": "784512369021",
+      "items": [
+        {
+          "product_id": "7957759033405",
+          "name": "Sombra Sun Hoodie - Men's",
+          "price": 52.5,
+          "qty": 1
+        }
+      ],
+      "total": 52.5,
+      "test_order": true
+    },
+    {
+      "id": "1008",
+      "customer": "Lucas",
+      "status": "processing",
+      "placed_date": "2026-11-25",
+      "estimated_delivery": "2026-12-03",
+      "delivered_date": null,
+      "carrier": null,
+      "tracking_number": null,
+      "items": [
+        {
+          "product_id": "7775318409277",
+          "name": "Coraza Suitcase - Carry On",
+          "price": 221.25,
+          "qty": 1
+        },
+        {
+          "product_id": "7922073796669",
+          "name": "Contiguo Fleece Pullover - Dark Mode - Men's",
+          "price": 105.0,
+          "qty": 1
+        }
+      ],
+      "total": 326.25,
+      "test_order": true
+    }
+  ]
+}
