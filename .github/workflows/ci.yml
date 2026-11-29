@@ -17,7 +17,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
       - name: Compile check
-        run: python -m compileall main.py ingest.py
+        run: python -m compileall main.py ingest.py app/shopify_admin.py
       - name: Run tests
         run: pytest -q
       - name: Run eval (offline, no API key needed)
