@@ -90,6 +90,7 @@ def test_chat_order_lookup_needs_no_llm(monkeypatch):
     assert body["model"] == "order-lookup"
     assert body["order"]["id"] == "1002"
     assert body["order"]["status"] == "shipped"
+    assert body["order"]["total"] == 161.25  # real Cotopaxi prices
     assert "shipped" in body["answer"]
     assert "784512369014" in body["answer"]  # real tracking number, not invented
     assert body["citations"][0]["source"] == "orders/1002"
@@ -123,20 +124,21 @@ def test_chat_rag_returns_citations_and_product_card(monkeypatch):
     chunks = [
         RetrievedChunk(
             "docs/products.md", 0,
-            "Trailhead Hiking Backpack 40L — $89.99. In stock: 24.",
+            "Tasra 26L Travel Pack - Del Día — $123.75. In stock.",
         )
     ]
     client = make_client(monkeypatch, chunks=chunks, provider=FakeProvider())
     resp = client.post(
-        "/chat", json={"question": "How much is the Trailhead Hiking Backpack?"}
+        "/chat", json={"question": "How much is the Tasra 26L Travel Pack?"}
     )
     assert resp.status_code == 200
     body = resp.json()
     assert body["retrieved"] is True
     assert body["citations"][0]["source"] == "docs/products.md"
     assert len(body["products"]) == 1
-    assert body["products"][0]["id"] == "P001"
-    assert body["products"][0]["price"] == 89.99
+    assert body["products"][0]["id"] == "7919992406077"
+    assert body["products"][0]["price"] == 123.75
+    assert body["products"][0]["in_stock"] is True
 
 
 def test_chat_rag_without_key_returns_500(monkeypatch):
@@ -160,9 +162,14 @@ def test_list_products(monkeypatch):
     resp = client.get("/products")
     assert resp.status_code == 200
     products = resp.json()
-    assert len(products) == 12
-    base_layer = next(p for p in products if p["id"] == "P004")
-    assert base_layer["stock"] == 0  # out of stock on purpose
+    assert len(products) == 30
+    # Real Cotopaxi catalog: 27 in stock, 3 out of stock (no quantities —
+    # Shopify's public catalog does not publish inventory counts).
+    assert sum(1 for p in products if p["in_stock"]) == 27
+    allpa_35 = next(p for p in products if p["id"] == "7804268511293")
+    assert allpa_35["name"] == "Allpa 35L Travel Pack"
+    assert allpa_35["in_stock"] is False
+    assert "stock" not in allpa_35  # no invented quantity, ever
 
 
 def test_extract_order_id():
@@ -229,3 +236,50 @@ def test_admin_upload_doc_requires_token_when_set(monkeypatch, tmp_path):
         headers={"X-Admin-Token": "secret-token"},
     ).status_code == 200
     main._retriever = None
+
+
+class RecordingProvider(FakeProvider):
+    """Fake LLM that keeps the system prompts it was given."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+
+    def generate(self, system_prompt: str, question: str) -> str:
+        self.prompts.append(system_prompt)
+        return f"Fake answer for: {question}"
+
+
+def test_chat_grounds_exact_product_name_on_catalog_row(monkeypatch):
+    # Regression: "How much is the Allpa 35L Travel Pack - Del Dia?"
+    # (no accent) retrieved Del Día chunks for OTHER products and the
+    # live draft over-refused, even though the catalog row answers it.
+    # A product named exactly in the question must reach the prompt
+    # as a catalog fact, even when the retrieved chunks do not name it.
+    provider = RecordingProvider()
+    chunks = [
+        RetrievedChunk(
+            "docs/products.md", 0,
+            "Tasra 26L Travel Pack - Del Día — $123.75. In stock.",
+        )
+    ]
+    client = make_client(monkeypatch, chunks=chunks, provider=provider)
+    resp = client.post(
+        "/chat",
+        json={"question": "How much is the Allpa 35L Travel Pack - Del Dia?"},
+    )
+    assert resp.status_code == 200
+    assert len(provider.prompts) == 1
+    assert "Allpa 35L Travel Pack: $157.50" in provider.prompts[0]
+    assert "out of stock" in provider.prompts[0]
+    # The Del Día chunk the retriever returned must not leak in as a
+    # competing catalog fact.
+    assert "Tasra 26L Travel Pack: $" not in provider.prompts[0]
+
+
+def test_chat_no_catalog_block_for_unnamed_or_unknown_product(monkeypatch):
+    provider = RecordingProvider()
+    client = make_client(monkeypatch, chunks=[], provider=provider)
+    client.post("/chat", json={"question": "How much is the Quantum 99X Tent?"})
+    assert provider.prompts and "Catalog products named" not in provider.prompts[0]
+    client.post("/chat", json={"question": "How much is the Allpa?"})
+    assert "Catalog products named" not in provider.prompts[1]
