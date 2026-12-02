@@ -17,12 +17,25 @@ Scoring (per question, 1 point each):
   the answer refuses. Offline, a question with no overlapping chunk
   gets the exact refusal sentence the system prompt requires.
 
-Offline mode runs the same code path as the API minus the LLM and the
-vector store: order questions go through ``main.order_answer`` and RAG
-questions through a keyword retriever over the same chunked docs plus
-an extractive answer (the best-matching chunk text). That measures
-retrieval + order lookup — the parts this repo owns — without an API
-key. Live mode measures the full stack including the LLM.
+Offline mode runs the same code path as the API minus the LLM and
+the vector store: order questions go through ``main.order_answer``
+and RAG questions through the BM25 half of the hybrid retriever in
+``main`` (same index, same heading boost, same relevance threshold)
+plus an extractive answer (the best-matching chunk text). That
+measures retrieval + order lookup — the parts this repo owns —
+without an API key. The vector half needs an embedding key, so
+offline is BM25-only; live mode measures the full stack including
+the LLM.
+
+Refusal cases have two layers, mirroring the live path. First the
+relevance threshold: a question whose best BM25 score is below
+``RETRIEVAL_MIN_BM25_SCORE`` is refused without an LLM call.
+Second the LLM's own judgment, which the offline extractive
+stand-in cannot reproduce — a refusal case whose chunks still do
+not cover it (flight booking shares tokens with the size guide, so
+it passes the threshold) is refused here by the distinctive-token
+coverage check below, the same stand-in the eval used before hybrid
+search. Live, the LLM refuses those from the prompt.
 
 Exit code is 0 only when every question passes.
 """
@@ -59,48 +72,6 @@ _STOPWORDS = {
 }
 
 
-# Words that carry no topical signal for retrieval. Without them a
-# question like "If I buy just the Crew Sweater, do I get free
-# shipping?" ranks on "just" (rare in the KB, so high rarity weight)
-# and "the"/"get" (policy boilerplate) above the shipping-policy
-# chunk that actually answers it. Same list as the sibling repo's
-# BM25 retriever, plus "get" ("get started" boilerplate in the policy
-# docs). Only the retrieval ranking is affected, never the answer text.
-_RETRIEVAL_STOPWORDS = {
-    "a", "an", "the", "and", "or", "but", "if", "of", "to", "in", "on", "at", "by", "for", "with", "from", "as", "is", "am", "are", "was", "were", "be", "been", "being", "do", "does", "did", "doing", "have", "has", "had", "having", "can", "could", "will", "would", "should", "may", "might", "must", "shall", "you", "your", "yours", "we", "our", "ours", "they", "their", "them", "he", "she", "it", "its", "this", "that", "these", "those", "there", "here", "what", "when", "where", "which", "who", "whom", "why", "how", "all", "any", "both", "each", "few", "more", "most", "other", "some", "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too", "very", "just", "also", "then", "once", "about", "into", "over", "under", "after", "before", "between", "through", "during", "against", "per", "via", "get",
-}
-
-
-def keyword_retrieve(chunks, question: str, top_k: int = 3):
-    """Rank chunks by token overlap with the question (offline stand-in
-    for Chroma retrieval).
-
-    Matches are weighted by token rarity (1 / chunks containing the
-    token), so a chunk matching a distinctive token such as a product
-    name or "35l" outranks a chunk that only matches common words like
-    "pack" or "stock" — the same behaviour vector search has for a
-    specific product question. Ties break towards earlier chunks.
-    """
-    qtokens = _tokens(question) - _RETRIEVAL_STOPWORDS
-    chunk_tokens = [_tokens(text) - _RETRIEVAL_STOPWORDS for _, _, text in chunks]
-    rarity = {}
-    for tok in qtokens:
-        n = sum(1 for ct in chunk_tokens if tok in ct)
-        rarity[tok] = 1.0 / n if n else 0.0
-    scored = []
-    for i, (source, chunk_index, text) in enumerate(chunks):
-        matched = qtokens & chunk_tokens[i]
-        overlap = len(matched)
-        weight = sum(rarity[t] for t in matched)
-        scored.append((weight, overlap, -i, source, chunk_index, text))
-    scored.sort(reverse=True)
-    return [
-        {"source": s, "chunk": c, "text": t}
-        for _w, overlap, _neg, s, c, t in scored[:top_k]
-        if overlap > 0
-    ]
-
-
 def run_offline(cases):
     import main
     from ingest import chunk_documents, load_documents
@@ -109,6 +80,10 @@ def run_offline(cases):
     main._shop_data.clear()
     docs = load_documents(ROOT / "docs")
     chunks = chunk_documents(docs)
+    index = main.BM25Index(
+        [main.RetrievedChunk(s, i, t) for s, i, t in chunks]
+    )
+    top_k = main.settings.retrieval_top_k
     results = []
     for case in cases:
         q = case["question"]
@@ -126,10 +101,18 @@ def run_offline(cases):
                 answer = main.order_answer(order)
                 citations = [{"source": f"orders/{order.id}", "chunk": 0}]
         else:
-            top = keyword_retrieve(chunks, q)
+            product_names = tuple(p.name for p in main.find_products(q))
+            result = index.search(q, top_k=top_k, product_names=product_names)
+            top = [
+                {"source": c.source, "chunk": c.chunk_index, "text": c.text}
+                for c in result.chunks
+            ]
+            below_threshold = (
+                result.best_bm25_score < main.settings.retrieval_min_bm25_score
+            )
             if case.get("refusal"):
-                # Refusal case: covered only if a *distinctive* token of
-                # the question appears in some chunk. ("Do you accept
+                # Refusal case: threshold first, then the LLM-judgment
+                # stand-in (distinctive-token coverage). ("Do you accept
                 # Bitcoin?" shares only stopwords with the KB; Bitcoin and
                 # payment methods appear nowhere in it.)
                 distinctive = _tokens(q) - _STOPWORDS
@@ -141,8 +124,14 @@ def run_offline(cases):
                     any(tok in _tokens(text) for _, _, text in chunks)
                     for tok in distinctive
                 )
-                if not covered:
+                if below_threshold or not covered:
                     top = []
+            elif below_threshold:
+                # A covered question should never land here (the
+                # threshold is calibrated below the lowest covered
+                # score in this set); if it does, the refusal it
+                # produces is scored as a miss, honestly.
+                top = []
             if not top:
                 # Nothing in the KB covers the question: the agent must
                 # refuse, using the exact sentence the system prompt
