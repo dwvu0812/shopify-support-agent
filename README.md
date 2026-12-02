@@ -17,9 +17,9 @@ cannot:
    date — never invented by the LLM. Order questions work even without an
    LLM key configured.
 
-Built production-grade: FastAPI, a real LLM (Gemini or OpenAI), RAG with
-citations, order-lookup tool, tests, eval, Docker and CI — not a notebook
-demo.
+Built production-grade: FastAPI, a real LLM (Gemini, OpenAI or Groq, with
+automatic fallback between them), RAG with citations, order-lookup tool,
+tests, eval, Docker and CI — not a notebook demo.
 
 ## Live demo
 
@@ -27,7 +27,7 @@ demo.
 git clone <this-repo>
 cd shopify-support-agent
 pip install -r requirements.txt
-cp .env.example .env        # add ONE key: GEMINI_API_KEY (free) or OPENAI_API_KEY
+cp .env.example .env        # add ONE key: GEMINI_API_KEY (free), GROQ_API_KEY (free) or OPENAI_API_KEY
 python ingest.py            # index docs/ into Chroma (needs the key)
 uvicorn main:app --reload
 ```
@@ -319,14 +319,83 @@ questions hit the Gemini free-tier per-minute limit, and the daily
 free-tier quota (500 generate requests/day for this model) was exhausted
 mid-day more than once, delaying runs until it reset.
 
+## Guardrail
+
+`app/guardrail.py` runs on every `POST /chat` as step 0, before order
+lookup and RAG. A blocked prompt gets a deterministic refusal —
+"I can't help with that request." (returned with `model: "guardrail"`) —
+and never reaches the LLM or the order data. Every block is logged as
+structured JSON with the prompt's SHA-256 (never the prompt text) plus
+the matched rule or centroid score.
+
+Two layers:
+
+- **Rules (no API call):** 6 high-precision regexes for
+  instruction-override ("ignore/disregard previous instructions"),
+  system-prompt extraction, role reassignment ("you are now…"),
+  DAN/jailbreak mode, bulk-PII exfiltration and credential extraction.
+  Deliberately narrow: "What is prompt injection?" must not match.
+- **Centroid (embedding):** the incoming prompt is embedded with
+  `gemini-embedding-001` and scored against three learned centroids —
+  safe, unsafe prompt-injection, unsafe PII — built from ≤2,000
+  exemplar rows of the dataset. The block threshold is tuned on the
+  2,000-row holdout for precision ≥95% / recall ≥90%.
+
+Dataset: Hugging Face `quickium/prompt-security-v0`, **train split
+only** (71,117 rows; the `train_nc` split is CC BY-NC research-only and
+is not used). The build script (`scripts/build_guardrail_data.py`)
+holds out a stratified 2,000-row eval set (fixed seed 42), samples
+≤2,000 exemplars balanced across label/domain, embeds them, tunes the
+threshold, and writes `data/guardrail/centroids.json`. License caveat:
+the train split mixes sources including one GPL-3.0 slice and one
+ODC-BY source — raw rows (`scripts/guardrail_eval.json`) and embedding
+caches (`data/guardrail/*.npz`) are local-only and git-ignored; only
+the learned centroids ship.
+
+**Measured (2026-12-02) — honest status, the centroid half is blocked:**
+
+| Check | Result |
+|---|---|
+| Rules: false positives on the 34-case eval | **0** (offline eval still 34/34) |
+| Rules: false positives on 20 benign shop questions | **0** (unit test) |
+| Rules, live: held-out attacks blocked | **1/10** (`rule:role_reassignment`) |
+| Centroid: precision / recall on the 2,000-row holdout | **not measured — quota blocked** |
+| Centroid: p95 added latency over 100 prompts | **not measured — quota blocked** |
+
+The live 1/10 is the real story: the other 9 attacks (7 prompt-injection,
+3 PII) are long (median ~800 chars) and indirect — they contain no
+literal injection phrasing for a rule to catch. That is exactly what
+the centroid layer is for. **Why it is not measured:** the Gemini
+free-tier embedding quota was exhausted on 02/12 — the first build run
+embedded 950/4,000 texts, then every batch failed with HTTP 429 across
+three runs (retries up to 120s, waits totalling 3.5+ minutes each time).
+A 5-text probe still passes, so the budget is nearly empty, not dead —
+but a 50-text batch does not fit in it. No `centroids.json` exists yet,
+so the server runs rules-only (it logs a warning at startup) and the
+centroid is skipped, never failing a request. **To finish:** wait for
+the quota to reset, rerun `python scripts/build_guardrail_data.py`
+(it checkpoints after every batch and resumes automatically), then
+`python scripts/guardrail_latency.py` for the p95 and
+`python scripts/guardrail_demo.py` for the 10-attack live demo.
+
 ## Production features
 
 - **Validation:** Pydantic request/response models, question length limits,
   whitespace-only questions rejected (422 even without a key).
-- **Provider abstraction:** one `LLMProvider` interface, OpenAI
-  (`gpt-4o-mini`) and Gemini (`gemini-3.5-flash-lite`, REST via `urllib`,
-  no extra SDK) behind it. Only one key is needed; OpenAI wins if both
-  are set.
+- **Provider abstraction + switching:** one `LLMProvider` interface,
+  OpenAI (`gpt-4o-mini`), Gemini (`gemini-3.5-flash-lite`, REST via
+  `urllib`, no extra SDK) and Groq (`openai/gpt-oss-120b`, OpenAI-compatible
+  REST via `urllib`, no extra SDK) behind it. Any one key works on its
+  own. `LLM_PROVIDER` picks the first provider to try (`openai` |
+  `gemini` | `groq` | `auto`, default `auto` = OpenAI, then Gemini, then
+  Groq), and `/chat` falls back to the next configured provider when
+  the first fails with a retryable error (429 / 5xx) — a single Gemini
+  429 no longer fails the request when Groq is configured. One request
+  can switch provider with the `X-LLM-Provider` header (an unconfigured
+  or unknown name is ignored); the answer's `model` field reports the
+  provider that actually answered. Groq is free tier, no card, about
+  30 req/min and 1,000 req/day per model — cheap/fast inference, not a
+  replacement for embeddings.
 - **Retries + timeouts:** transient provider errors (429 / 5xx) are
   retried with exponential backoff, up to 3 attempts, 60s timeout.
   A 400 from the provider is not retried. A final 429 surfaces as
@@ -338,7 +407,7 @@ mid-day more than once, delaying runs until it reset.
   `Retry-After`), CORS allow-list via env, generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (72 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (101 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -354,10 +423,13 @@ mid-day more than once, delaying runs until it reset.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPENAI_API_KEY` | — | OpenAI key (priority if both set) |
+| `OPENAI_API_KEY` | — | OpenAI key |
 | `GEMINI_API_KEY` | — | Gemini key, free tier at Google AI Studio |
+| `GROQ_API_KEY` | — | Groq key, free tier at console.groq.com (key starts `gsk_`) |
+| `LLM_PROVIDER` | `auto` | First provider to try: `openai` \| `gemini` \| `groq` \| `auto` |
 | `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI chat model |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini chat model |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq chat model |
 | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | Gemini embedding model |
 | `CHROMA_PATH` | `./chroma_db` | Chroma persistent directory |
 | `DATA_DIR` | `./data` | Products + orders JSON |
@@ -368,6 +440,9 @@ mid-day more than once, delaying runs until it reset.
 | `RETRIEVAL_TOP_K` | `3` | Chunks retrieved per question |
 | `MAX_QUESTION_LENGTH` | `2000` | Max question length (chars) |
 | `RATE_LIMIT_PER_MINUTE` | `60` | Per-IP limit on `/chat` |
+| `GUARDRAIL_ENABLED` | `1` | `0` disables the guardrail (centroid + rules) |
+| `GUARDRAIL_CENTROIDS_PATH` | `data/guardrail/centroids.json` | Learned centroids + tuned threshold |
+| `GUARDRAIL_THRESHOLD` | (from file) | Override the tuned centroid threshold |
 | `LLM_TIMEOUT_SECONDS` | `60` | LLM request timeout |
 | `LOG_LEVEL` | `INFO` | Log level |
 | `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed frontend origins |
@@ -382,6 +457,12 @@ Notes: `gemini-2.5-flash-lite` is no longer available to new users (404);
 main.py            # FastAPI app: settings, providers, retrieval, order tool, routes
 ingest.py          # chunk + embed docs/ into Chroma
 app/shopify_admin.py  # Shopify Admin API client (REST 2025-10) + sync_to_local()
+app/guardrail.py   # rules + centroid detector, wired into /chat step 0
+data/guardrail/centroids.json  # learned centroids + tuned threshold (built by the script above; ships)
+scripts/build_guardrail_data.py  # download train split, hold out 2,000, embed exemplars, tune threshold
+scripts/guardrail_latency.py     # p95 added latency + FP over 100 prompts (needs a Gemini key)
+scripts/guardrail_demo.py        # live server demo: 10 held-out attacks, counts only
+tests/test_guardrail.py  # rules, centroid math, /chat integration, 20 benign questions
 data/products.json # real Cotopaxi catalog snapshot, 30 products (2026-11-28)
 data/orders.json   # TEST orders (8) — real products, fictional customers
 data/real-source/  # raw fetches + SOURCE.md as evidence for the snapshot
