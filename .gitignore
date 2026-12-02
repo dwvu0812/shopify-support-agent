@@ -7,3 +7,9 @@ chroma_db/
 .pytest_cache/
 *.log
 .DS_Store
+
+# Guardrail: raw dataset rows and embedding caches are local-only
+# (license: train split mixes sources incl. GPL-3.0 / ODC-BY slices).
+# Only the learned centroids (data/guardrail/centroids.json) ship.
+scripts/guardrail_eval.json
+data/guardrail/*.npz
