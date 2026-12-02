@@ -18,6 +18,7 @@ from main import (
     app,
     extract_order_id,
     get_order,
+    load_shop_data,
     order_answer,
 )
 
@@ -339,3 +340,350 @@ def test_load_shop_data_falls_back_to_local_when_live_fails(monkeypatch):
     data = main.load_shop_data()
     assert len(data["products"]) == 30  # local Cotopaxi snapshot
     assert "1002" in data["orders"]
+
+
+# ---------------------------------------------------------------------------
+# Deterministic size / no-ship answers (Q26 / Q28 fixes)
+# ---------------------------------------------------------------------------
+
+import io
+import urllib.error
+import urllib.request
+
+from fastapi import HTTPException
+
+from main import (
+    GeminiProvider,
+    OpenAIProvider,
+    lookup_no_ship_country,
+    lookup_size,
+)
+
+
+def _no_llm(monkeypatch):
+    """Guard: the deterministic paths must never call the LLM."""
+
+    def _boom():
+        raise AssertionError("LLM provider must not be called here")
+
+    monkeypatch.setattr(main, "get_llm_provider", _boom)
+
+
+def test_lookup_size_mens_chest_42(monkeypatch):
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    answer, source, model = lookup_size(
+        "My chest measures 42 inches. What size men's jacket should I order?"
+    )
+    assert model == "size-lookup"
+    assert source == "docs/size-guide.md"
+    assert "41-43" in answer
+    assert "size L" in answer
+
+
+def test_lookup_size_cm_and_womens(monkeypatch):
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    answer, _, _ = lookup_size(
+        "My bust measures 106 cm, what size women's top should I get?"
+    )
+    assert "size XL" in answer
+    assert "106-112" in answer
+    answer, _, _ = lookup_size("My bust is 39 inches, what size women's jacket?")
+    assert "size L" in answer
+    assert "38.5-41" in answer
+
+
+def test_lookup_size_between_sizes_picks_next_up(monkeypatch):
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    answer, _, _ = lookup_size("My chest is 43.5 inches, what size?")
+    assert "size XL" in answer
+    assert "41-43" in answer and "44-46.5" in answer
+
+
+def test_lookup_size_no_measurement_returns_none(monkeypatch):
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    assert lookup_size("What sizes do your jackets come in?") is None
+    assert lookup_size("My chest measures 30 inches, what size?") is None
+    assert lookup_size("My chest measures 60 inches, what size?") is None
+
+
+def test_lookup_no_ship_brazil(monkeypatch):
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    answer, source, model = lookup_no_ship_country("Do you ship to Brazil?")
+    assert model == "shipping-lookup"
+    assert source == "docs/shipping.md"
+    assert answer == "We do not ship to Brazil."
+
+
+def test_lookup_no_ship_qualified_region_only(monkeypatch):
+    # "India (Ladakh)" refuses Ladakh, not all of India.
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    assert lookup_no_ship_country("Do you ship to India?") is None
+    answer, _, _ = lookup_no_ship_country("Do you ship to Ladakh?")
+    assert "Ladakh" in answer
+
+
+def test_lookup_no_ship_other_country_returns_none(monkeypatch):
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    assert lookup_no_ship_country("Do you ship to France?") is None
+    assert lookup_no_ship_country("Is Brazil nice this time of year?") is None
+
+
+def test_chat_size_lookup_needs_no_llm(monkeypatch):
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    _no_llm(monkeypatch)
+    client = make_client(monkeypatch)
+    resp = client.post(
+        "/chat",
+        json={"question": "My chest measures 42 inches. What size men's jacket should I order?"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["model"] == "size-lookup"
+    assert "41-43" in body["answer"]
+    assert body["citations"][0]["source"] == "docs/size-guide.md"
+
+
+def test_chat_no_ship_brazil_needs_no_llm(monkeypatch):
+    monkeypatch.setattr(main.settings, "docs_dir", str(ROOT / "docs"))
+    _no_llm(monkeypatch)
+    client = make_client(monkeypatch)
+    resp = client.post("/chat", json={"question": "Do you ship to Brazil?"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["model"] == "shipping-lookup"
+    assert body["answer"] == "We do not ship to Brazil."
+    assert body["citations"][0]["source"] == "docs/shipping.md"
+
+
+def test_chat_ship_to_france_falls_through_to_rag(monkeypatch):
+    client = make_client(monkeypatch, chunks=[], provider=FakeProvider())
+    body = client.post(
+        "/chat", json={"question": "Do you ship to France?"}
+    ).json()
+    assert body["model"] == "fake:test"
+
+
+# ---------------------------------------------------------------------------
+# Fresh live orders / products TTL
+# ---------------------------------------------------------------------------
+
+_LIVE_ORDER_1001 = {
+    "id": "1001", "customer": "Test Buyer", "status": "processing",
+    "placed_date": "2026-12-02", "items": [], "total": 749.95,
+    "tracking_number": None, "carrier": None,
+    "estimated_delivery": None, "delivered_date": None,
+}
+
+
+class _LiveFakeClient:
+    """Fake Admin API client with mutable data + call counts."""
+
+    def __init__(self, products=None, orders=None, fail=False):
+        self.products = list(products or [])
+        self.orders = list(orders or [])
+        self.fail = fail
+        self.list_products_calls = 0
+        self.list_orders_calls = 0
+
+    def list_products(self, limit=250):
+        self.list_products_calls += 1
+        if self.fail:
+            raise RuntimeError("store unreachable")
+        return list(self.products)
+
+    def list_orders(self, limit=50):
+        self.list_orders_calls += 1
+        if self.fail:
+            raise RuntimeError("store unreachable")
+        return list(self.orders)
+
+
+def _live_creds(monkeypatch):
+    monkeypatch.setattr(main.settings, "shop_url", "https://example.myshopify.com")
+    monkeypatch.setattr(main.settings, "shopify_admin_token", "shpat_test")
+
+
+def test_get_order_fetches_live_per_request(monkeypatch):
+    """A server started before an order existed must still find it:
+    order lookup goes live on every call, not to the cached snapshot."""
+    # Snapshot first: #1001 is the delivered Cotopaxi order (Emma).
+    assert get_order("1001").total == 232.5
+    assert get_order("1001").status == "delivered"
+    # The live store now has a DIFFERENT #1001 plus a live-only #9001.
+    live_9001 = dict(_LIVE_ORDER_1001, id="9001", total=100.0)
+    fake = _LiveFakeClient(orders=[_LIVE_ORDER_1001, live_9001])
+    _live_creds(monkeypatch)
+    monkeypatch.setattr(
+        "app.shopify_admin.get_client_from_env", lambda: fake
+    )
+    live = get_order("1001")
+    assert live.total == 749.95  # live version, not the cached snapshot
+    assert live.status == "processing"
+    assert get_order("9001").total == 100.0  # live-only order is found
+
+
+def test_get_order_live_missing_is_not_snapshot(monkeypatch):
+    """A live 'not found' is definitive: the snapshot's test orders
+    are from a different store and must never be served as real."""
+    fake = _LiveFakeClient(orders=[_LIVE_ORDER_1001])
+    _live_creds(monkeypatch)
+    monkeypatch.setattr(
+        "app.shopify_admin.get_client_from_env", lambda: fake
+    )
+    assert get_order("1002") is None  # snapshot HAS #1002; live does not
+    client = make_client(monkeypatch)
+    assert client.get("/orders/1002").status_code == 404
+
+
+def test_get_order_live_failure_falls_back_to_snapshot(monkeypatch):
+    fake = _LiveFakeClient(fail=True)
+    _live_creds(monkeypatch)
+    monkeypatch.setattr(
+        "app.shopify_admin.get_client_from_env", lambda: fake
+    )
+    order = get_order("1002")
+    assert order is not None
+    assert order.status == "shipped"  # snapshot order, served on failure
+    assert order.total == 161.25
+
+
+def test_chat_order_lookup_uses_fresh_live_order(monkeypatch):
+    _live_creds(monkeypatch)
+    fake = _LiveFakeClient(orders=[_LIVE_ORDER_1001])
+    monkeypatch.setattr(
+        "app.shopify_admin.get_client_from_env", lambda: fake
+    )
+    _no_llm(monkeypatch)
+    client = make_client(monkeypatch)
+    body = client.post(
+        "/chat", json={"question": "Where is my order #1001?"}
+    ).json()
+    assert body["order"]["total"] == 749.95
+    assert "is being prepared" in body["answer"]
+
+
+def test_products_ttl_refresh(monkeypatch):
+    prod_a = [{"id": "1", "name": "A", "price": 10.0, "in_stock": True, "variants": []}]
+    prod_b = [{"id": "2", "name": "B", "price": 20.0, "in_stock": True, "variants": []}]
+    fake = _LiveFakeClient(products=prod_a, orders=[])
+    _live_creds(monkeypatch)
+    monkeypatch.setattr(
+        "app.shopify_admin.get_client_from_env", lambda: fake
+    )
+    assert [p["name"] for p in load_shop_data()["products"]] == ["A"]
+    assert fake.list_products_calls == 1
+    # Within the TTL a changed catalog is NOT refetched.
+    fake.products = prod_b
+    assert [p["name"] for p in load_shop_data()["products"]] == ["A"]
+    assert fake.list_products_calls == 1
+    # After the TTL expires the next call refetches.
+    main._live_products_at = 0.0
+    assert [p["name"] for p in load_shop_data()["products"]] == ["B"]
+    assert fake.list_products_calls == 2
+    # A failed refresh keeps the previous products, never breaks.
+    fake.fail = True
+    main._live_products_at = 0.0
+    assert [p["name"] for p in load_shop_data()["products"]] == ["B"]
+
+
+# ---------------------------------------------------------------------------
+# Rate-limit errors: 503 with Retry-After, not 502
+# ---------------------------------------------------------------------------
+
+
+def _http_error(status):
+    return urllib.error.HTTPError(
+        "http://test.invalid", status, "error", {},
+        io.BytesIO(b'{"error": "boom"}'),
+    )
+
+
+def _no_sleep(monkeypatch):
+    monkeypatch.setattr(main, "_backoff_sleep", lambda attempt: None)
+
+
+def test_gemini_provider_429_returns_503(monkeypatch):
+    monkeypatch.setattr(main.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(_http_error(429)))
+    _no_sleep(monkeypatch)
+    with pytest.raises(HTTPException) as excinfo:
+        GeminiProvider().generate("system", "question")
+    assert excinfo.value.status_code == 503
+    assert excinfo.value.headers["Retry-After"] == "60"
+
+
+def test_gemini_provider_500_returns_502(monkeypatch):
+    monkeypatch.setattr(main.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(_http_error(500)))
+    _no_sleep(monkeypatch)
+    with pytest.raises(HTTPException) as excinfo:
+        GeminiProvider().generate("system", "question")
+    assert excinfo.value.status_code == 502
+
+
+def _fake_openai_client(exc):
+    class _Completions:
+        def create(self, **kwargs):
+            raise exc
+
+    class _Chat:
+        def __init__(self):
+            self.completions = _Completions()
+
+    class _Client:
+        def __init__(self):
+            self.chat = _Chat()
+
+    return _Client()
+
+
+class _ProviderError(Exception):
+    def __init__(self, status):
+        super().__init__(f"provider error {status}")
+        self.status_code = status
+
+
+def test_openai_provider_429_returns_503(monkeypatch):
+    _no_sleep(monkeypatch)
+    provider = OpenAIProvider.__new__(OpenAIProvider)
+    provider._client = _fake_openai_client(_ProviderError(429))
+    with pytest.raises(HTTPException) as excinfo:
+        provider.generate("system", "question")
+    assert excinfo.value.status_code == 503
+    assert excinfo.value.headers["Retry-After"] == "60"
+
+
+def test_openai_provider_500_and_400_return_502(monkeypatch):
+    _no_sleep(monkeypatch)
+    for status in (500, 400):
+        provider = OpenAIProvider.__new__(OpenAIProvider)
+        provider._client = _fake_openai_client(_ProviderError(status))
+        with pytest.raises(HTTPException) as excinfo:
+            provider.generate("system", "question")
+        assert excinfo.value.status_code == 502
+
+
+def test_embed_text_429_returns_503(monkeypatch):
+    monkeypatch.setattr(main.settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(_http_error(429)))
+    _no_sleep(monkeypatch)
+    with pytest.raises(HTTPException) as excinfo:
+        main.embed_text("hello")
+    assert excinfo.value.status_code == 503
+    assert excinfo.value.headers["Retry-After"] == "60"
+
+
+def test_chat_surfaces_provider_503_with_retry_after(monkeypatch):
+    class _FailingProvider:
+        name = "fake:503"
+
+        def generate(self, system_prompt: str, question: str) -> str:
+            raise HTTPException(
+                status_code=503, detail="rate limited",
+                headers={"Retry-After": "60"},
+            )
+
+    client = make_client(monkeypatch, chunks=[], provider=_FailingProvider())
+    resp = client.post("/chat", json={"question": "How long is shipping?"})
+    assert resp.status_code == 503
+    assert resp.headers["Retry-After"] == "60"
