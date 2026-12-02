@@ -114,6 +114,26 @@ def _variant_prices(variants: list[dict[str, Any]]) -> list[float]:
     return prices
 
 
+def _variant_in_stock(v: dict[str, Any]) -> bool:
+    """Is one variant purchasable?
+
+    The local snapshot fixtures carry an ``available`` flag — honor it
+    when present. The live REST API does NOT send ``available`` on
+    variants (verified against a real dev store 2026-12-02), so fall
+    back to inventory: untracked inventory (``inventory_management``
+    absent) is available, otherwise stock > 0, or overselling allowed
+    (``inventory_policy == "continue"``).
+    """
+    if "available" in v:
+        return bool(v.get("available"))
+    if not v.get("inventory_management"):
+        return True
+    qty = v.get("inventory_quantity")
+    if isinstance(qty, (int, float)) and qty > 0:
+        return True
+    return v.get("inventory_policy") == "continue"
+
+
 def normalize_product(raw: dict[str, Any], shop_url: str) -> dict[str, Any]:
     """Map one Shopify REST product to the repo's product shape."""
     variants = raw.get("variants") or []
@@ -147,7 +167,7 @@ def normalize_product(raw: dict[str, Any], shop_url: str) -> dict[str, Any]:
         "description": _strip_html(raw.get("body_html")),
         "variants": [v.get("title") or "" for v in variants],
         "options": options,
-        "in_stock": any(v.get("available") for v in variants),
+        "in_stock": any(_variant_in_stock(v) for v in variants),
         "image_url": images[0].get("src") if images else None,
         "shopify_url": f"{shop_url.rstrip('/')}/products/{handle}" if handle else "",
         "vendor": raw.get("vendor") or "",
@@ -189,6 +209,19 @@ def normalize_order(raw: dict[str, Any]) -> dict[str, Any]:
         for li in raw.get("line_items") or []
     ]
     total = raw.get("total_price")
+    # Tracking: snapshot orders carry tracking/carrier fields directly;
+    # live REST orders nest them on the order's fulfillments — the first
+    # successful fulfillment with a tracking number wins (verified
+    # against a real dev store 2026-12-02: without this the agent says
+    # "shipped" but can never give the tracking number).
+    tracking_number = raw.get("tracking_number")
+    carrier = raw.get("carrier")
+    if not tracking_number:
+        for f in raw.get("fulfillments") or []:
+            if f.get("status") in (None, "success") and f.get("tracking_number"):
+                tracking_number = f.get("tracking_number")
+                carrier = f.get("tracking_company") or carrier
+                break
     return {
         "id": order_id,
         "customer": f"{first} {last}".strip() or "Customer",
@@ -196,8 +229,8 @@ def normalize_order(raw: dict[str, Any]) -> dict[str, Any]:
         "placed_date": (raw.get("created_at") or "")[:10],
         "estimated_delivery": None,
         "delivered_date": None,
-        "carrier": None,
-        "tracking_number": None,
+        "carrier": carrier,
+        "tracking_number": tracking_number,
         "items": items,
         "total": float(total) if total not in (None, "") else sum(
             float(i["price"]) * int(i["qty"]) for i in items
@@ -222,7 +255,9 @@ class ShopifyAdminClient:
     (``[fd8b:...]`` — present on this VM), raising ``InvalidURL:
     Invalid port: ':1]'``. The client therefore does not read proxy
     settings from the environment; if the deployment needs a proxy,
-    pass ``proxy="http://...:3128"`` explicitly.
+    pass ``proxy="http://...:3128"`` explicitly. Same for TLS: this VM's
+    egress proxy presents its own CA, so a deployment behind it must
+    pass ``verify`` pointing at that CA bundle (env ``SSL_CERT_FILE``).
     """
 
     def __init__(
@@ -233,6 +268,7 @@ class ShopifyAdminClient:
         api_version: str = API_VERSION,
         transport: httpx.BaseTransport | None = None,
         proxy: str | None = None,
+        verify: str | bool = True,
     ) -> None:
         if not shop_url or not token:
             raise ShopifyNotConfiguredError(NOT_CONFIGURED_MSG)
@@ -249,6 +285,7 @@ class ShopifyAdminClient:
             # See class docstring: httpx cannot parse this VM's NO_PROXY.
             trust_env=False,
             proxy=proxy,
+            verify=verify,
         )
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
@@ -325,12 +362,21 @@ def get_client_from_env() -> ShopifyAdminClient:
     Raises :class:`ShopifyNotConfiguredError` ("Shopify Admin API not
     configured...") when either is missing — the caller must then fall
     back to the local files in ``data/``.
+
+    Proxy/TLS come from the environment when present (``HTTPS_PROXY``,
+    ``SSL_CERT_FILE``) and are ignored when absent, so a plain
+    deployment without a proxy behaves exactly as before.
     """
     shop_url = os.getenv("SHOP_URL") or ""
     token = os.getenv("SHOPIFY_ADMIN_TOKEN") or ""
     if not shop_url or not token:
         raise ShopifyNotConfiguredError(NOT_CONFIGURED_MSG)
-    return ShopifyAdminClient(shop_url, token)
+    return ShopifyAdminClient(
+        shop_url,
+        token,
+        proxy=os.getenv("HTTPS_PROXY") or None,
+        verify=os.getenv("SSL_CERT_FILE") or True,
+    )
 
 
 def sync_status() -> dict[str, Any]:
