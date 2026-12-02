@@ -6,6 +6,7 @@ the retriever are replaced with fakes, and order lookup is
 deterministic (it reads data/orders.json, never the LLM).
 """
 
+import time
 from pathlib import Path
 
 import pytest
@@ -577,12 +578,12 @@ def test_products_ttl_refresh(monkeypatch):
     assert [p["name"] for p in load_shop_data()["products"]] == ["A"]
     assert fake.list_products_calls == 1
     # After the TTL expires the next call refetches.
-    main._live_products_at = 0.0
+    main._live_products_at = time.monotonic() - main._LIVE_PRODUCTS_TTL_SECONDS - 1
     assert [p["name"] for p in load_shop_data()["products"]] == ["B"]
     assert fake.list_products_calls == 2
     # A failed refresh keeps the previous products, never breaks.
     fake.fail = True
-    main._live_products_at = 0.0
+    main._live_products_at = time.monotonic() - main._LIVE_PRODUCTS_TTL_SECONDS - 1
     assert [p["name"] for p in load_shop_data()["products"]] == ["B"]
 
 
