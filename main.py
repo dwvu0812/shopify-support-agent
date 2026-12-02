@@ -23,10 +23,18 @@ customer questions in two ways:
 
 Design decisions (the parts clients check)
 -------------------------------------------
-- One LLM provider, chosen from the environment. Only one key is needed:
-  ``OPENAI_API_KEY`` -> gpt-4o-mini (takes priority if both keys are set)
+- LLM providers, chosen from the environment and switchable at runtime.
+  Any key works on its own: ``OPENAI_API_KEY`` -> gpt-4o-mini,
   ``GEMINI_API_KEY`` -> gemini-3.5-flash-lite via the Gemini REST API,
-  called with ``urllib`` (no extra SDK). Free tier, no card needed.
+  called with ``urllib`` (no extra SDK; free tier, no card needed),
+  ``GROQ_API_KEY`` -> openai/gpt-oss-120b via the Groq OpenAI-compatible
+  API, also called with ``urllib`` (free tier, no card needed).
+  ``LLM_PROVIDER`` picks the first provider (``openai`` | ``gemini`` |
+  ``groq`` | ``auto``, default ``auto`` = OpenAI, then Gemini, then
+  Groq), and ``/chat`` falls back to the next configured provider when
+  the first fails with a retryable error (429 / 5xx). A single request
+  can also switch provider with the ``X-LLM-Provider`` header. The
+  answer reports the provider that actually answered it.
 - The LLM provider is resolved lazily inside ``/chat``, only when the
   question is NOT an order lookup. That is why order questions answer
   without a key, and why a blank question is rejected with 422 even
@@ -68,6 +76,7 @@ The ``widget/`` folder holds the embeddable Next.js chat widget.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -89,6 +98,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from openai import OpenAI
 from pydantic import BaseModel, Field, field_validator
+
+from app.guardrail import GUARDRAIL_REFUSAL, Guardrail, GuardrailVerdict
 
 load_dotenv()
 
@@ -136,11 +147,20 @@ class Settings:
     gemini_api_key: str | None = field(
         default_factory=lambda: os.getenv("GEMINI_API_KEY") or None
     )
+    groq_api_key: str | None = field(
+        default_factory=lambda: os.getenv("GROQ_API_KEY") or None
+    )
+    llm_provider: str = field(
+        default_factory=lambda: os.getenv("LLM_PROVIDER", "auto")
+    )
     openai_model: str = field(
         default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     )
     gemini_model: str = field(
         default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    )
+    groq_model: str = field(
+        default_factory=lambda: os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
     )
     gemini_embedding_model: str = field(
         default_factory=lambda: os.getenv(
@@ -188,18 +208,38 @@ class Settings:
         ]
     )
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))
+    guardrail_enabled: bool = field(
+        default_factory=lambda: os.getenv("GUARDRAIL_ENABLED", "1") != "0"
+    )
+    guardrail_centroids_path: str = field(
+        default_factory=lambda: os.getenv(
+            "GUARDRAIL_CENTROIDS_PATH", "data/guardrail/centroids.json"
+        )
+    )
+    guardrail_threshold: float | None = field(
+        default_factory=lambda: (
+            float(raw) if (raw := os.getenv("GUARDRAIL_THRESHOLD")) else None
+        )
+    )
 
     @property
     def llm_configured(self) -> bool:
-        return bool(self.openai_api_key or self.gemini_api_key)
+        return bool(
+            self.openai_api_key or self.gemini_api_key or self.groq_api_key
+        )
 
     @property
     def provider_name(self) -> str:
-        if self.openai_api_key:
-            return f"openai:{self.openai_model}"
-        if self.gemini_api_key:
-            return f"gemini:{self.gemini_model}"
-        return "none"
+        names = candidate_provider_names()
+        if not names:
+            return "none"
+        models = {
+            "openai": self.openai_model,
+            "gemini": self.gemini_model,
+            "groq": self.groq_model,
+        }
+        first = names[0]
+        return f"{first}:{models[first]}"
 
 
 settings = Settings()
@@ -324,14 +364,32 @@ def _provider_failure(status: int | None, detail: str) -> HTTPException:
     """Final provider failure: a 429 is retryable, so it surfaces as
     503 with Retry-After (clients and load balancers retry it instead
     of treating the upstream as dead); any other failure is a 502
-    bad gateway."""
+    bad gateway. The ``_retryable`` flag records whether the failure
+    was a transient 429 / 5xx (or a network error, status None) so
+    the /chat fallback knows whether trying another provider can
+    help; a 400 is not retryable."""
     if status == 429:
-        return HTTPException(
+        exc = HTTPException(
             status_code=503,
             detail=detail,
             headers={"Retry-After": "60"},
         )
-    return HTTPException(status_code=502, detail=detail)
+        exc._retryable = True  # type: ignore[attr-defined]
+        return exc
+    exc = HTTPException(status_code=502, detail=detail)
+    exc._retryable = status in (500, 502, 503, 504) or status is None  # type: ignore[attr-defined]
+    return exc
+
+
+def _is_retryable_http_error(exc: HTTPException) -> bool:
+    """True when a provider failure is worth retrying on another
+    provider. Providers flag their own failures via
+    ``_provider_failure``; an unflagged 503 is retryable, an
+    unflagged 502 is not (it may be a bad request in disguise)."""
+    flag = getattr(exc, "_retryable", None)
+    if flag is not None:
+        return bool(flag)
+    return exc.status_code == 503
 
 
 class OpenAIProvider:
@@ -396,9 +454,11 @@ class GeminiProvider:
                     "gemini error attempt=%d status=%s", attempt, exc.code
                 )
                 if not _retryable(exc.code):
-                    raise HTTPException(
+                    err = HTTPException(
                         status_code=502, detail=f"Gemini error {exc.code}: {detail}"
-                    ) from exc
+                    )
+                    err._retryable = False  # type: ignore[attr-defined]
+                    raise err from exc
                 _backoff_sleep(attempt)
                 continue
             except Exception as exc:  # noqa: BLE001 - network error, retry
@@ -408,25 +468,173 @@ class GeminiProvider:
                 continue
             candidates = data.get("candidates", [])
             if not candidates:
-                raise HTTPException(
+                err = HTTPException(
                     status_code=502, detail=f"Gemini returned empty: {data}"
                 )
+                err._retryable = False  # type: ignore[attr-defined]
+                raise err
             parts = candidates[0].get("content", {}).get("parts", [])
             return "".join(p.get("text", "") for p in parts)
         raise _provider_failure(last_code, f"LLM provider error: {last_error}")
 
 
-def get_llm_provider() -> LLMProvider:
-    """Resolve the provider. Called lazily inside /chat, not as a
-    dependency, so order-lookup questions work without a key."""
-    if settings.openai_api_key:
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Cloudflare sits in front of api.groq.com and blocks urllib's
+# default User-Agent with 403 error 1010 (verified 2026-12-02):
+# this browser User-Agent is required. Do not remove it.
+GROQ_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+)
+
+
+class GroqProvider:
+    name = f"groq:{settings.groq_model}"
+
+    def generate(self, system_prompt: str, question: str) -> str:
+        body = json.dumps(
+            {
+                "model": settings.groq_model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": question},
+                ],
+            }
+        ).encode("utf-8")
+        last_error: Exception | None = None
+        last_code: int | None = None
+        for attempt in range(settings.llm_max_retries):
+            req = urllib.request.Request(GROQ_URL, data=body, method="POST")
+            req.add_header("Content-Type", "application/json")
+            req.add_header("Accept", "application/json")
+            req.add_header("User-Agent", GROQ_USER_AGENT)
+            req.add_header("Authorization", f"Bearer {settings.groq_api_key or ''}")
+            try:
+                with urllib.request.urlopen(
+                    req, timeout=settings.llm_timeout_seconds
+                ) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                last_code = exc.code
+                detail = exc.read().decode("utf-8", errors="replace")
+                logger.warning(
+                    "groq error attempt=%d status=%s", attempt, exc.code
+                )
+                if not _retryable(exc.code):
+                    err = HTTPException(
+                        status_code=502, detail=f"Groq error {exc.code}: {detail}"
+                    )
+                    err._retryable = False  # type: ignore[attr-defined]
+                    raise err from exc
+                _backoff_sleep(attempt)
+                continue
+            except Exception as exc:  # noqa: BLE001 - network error, retry
+                last_error = exc
+                logger.warning("groq network error attempt=%d: %s", attempt, exc)
+                _backoff_sleep(attempt)
+                continue
+            choices = data.get("choices", [])
+            if not choices:
+                err = HTTPException(
+                    status_code=502, detail=f"Groq returned empty: {data}"
+                )
+                err._retryable = False  # type: ignore[attr-defined]
+                raise err
+            return choices[0].get("message", {}).get("content", "") or ""
+        raise _provider_failure(last_code, f"LLM provider error: {last_error}")
+
+
+# Default candidate order when LLM_PROVIDER is "auto" (or an
+# explicit provider is not configured): OpenAI, then Gemini, then
+# Groq. Only providers with a key configured are candidates.
+_PROVIDER_ORDER = ("openai", "gemini", "groq")
+
+
+def candidate_provider_names(preferred: str | None = None) -> list[str]:
+    """Ordered provider names to try. A valid ``preferred`` name
+    (from LLM_PROVIDER or the X-LLM-Provider header) goes first,
+    then the rest in default order. An unconfigured or unknown name
+    is ignored, never an error."""
+    configured = [
+        name
+        for name in _PROVIDER_ORDER
+        if getattr(settings, f"{name}_api_key")
+    ]
+    if preferred and preferred in configured:
+        return [preferred] + [n for n in configured if n != preferred]
+    explicit = (settings.llm_provider or "auto").strip().lower()
+    if explicit in configured:
+        return [explicit] + [n for n in configured if n != explicit]
+    return configured
+
+
+def _build_provider(name: str) -> LLMProvider:
+    if name == "openai":
         return OpenAIProvider()
-    if settings.gemini_api_key:
+    if name == "gemini":
         return GeminiProvider()
-    raise HTTPException(
-        status_code=500,
-        detail="No OPENAI_API_KEY or GEMINI_API_KEY in .env",
-    )
+    if name == "groq":
+        return GroqProvider()
+    raise ValueError(f"unknown LLM provider: {name}")
+
+
+def get_llm_provider(preferred: str | None = None) -> LLMProvider:
+    """Resolve the first provider. Called lazily inside /chat, not
+    as a dependency, so order-lookup questions work without a key."""
+    names = candidate_provider_names(preferred)
+    if not names:
+        raise HTTPException(
+            status_code=500,
+            detail="No OPENAI_API_KEY, GEMINI_API_KEY or GROQ_API_KEY in .env",
+        )
+    return _build_provider(names[0])
+
+
+_original_get_llm_provider = get_llm_provider
+
+
+def get_llm_providers(preferred: str | None = None) -> list[LLMProvider]:
+    """All configured providers in try order. Tests inject a fake
+    provider by replacing ``get_llm_provider``; a replaced function
+    is the sole candidate, so those fakes keep working unchanged."""
+    if get_llm_provider is not _original_get_llm_provider:
+        return [get_llm_provider()]
+    names = candidate_provider_names(preferred)
+    if not names:
+        raise HTTPException(
+            status_code=500,
+            detail="No OPENAI_API_KEY, GEMINI_API_KEY or GROQ_API_KEY in .env",
+        )
+    return [_build_provider(name) for name in names]
+
+
+def generate_with_fallback(
+    providers: list[LLMProvider], system_prompt: str, question: str
+) -> tuple[str, str]:
+    """Try each provider in order, returning (answer, provider
+    name). A retryable failure (429 / 5xx) falls through to the next
+    provider; the last provider's failure is raised, so the client
+    still sees 503 with Retry-After for a rate limit and 502 for
+    any other final failure."""
+    last_exc: HTTPException | None = None
+    for index, provider in enumerate(providers):
+        try:
+            return provider.generate(system_prompt, question), provider.name
+        except HTTPException as exc:
+            last_exc = exc
+            if index < len(providers) - 1 and _is_retryable_http_error(exc):
+                logger.warning(
+                    "llm provider %s failed status=%s, trying next provider",
+                    provider.name,
+                    exc.status_code,
+                )
+                continue
+            raise
+    # Unreachable: providers is never empty (get_llm_providers
+    # raises first), but keep mypy and readers honest.
+    assert last_exc is not None
+    raise last_exc
 
 
 # ---------------------------------------------------------------------------
@@ -796,6 +1004,58 @@ def get_retriever() -> ChromaRetriever:
 
 
 # ---------------------------------------------------------------------------
+# Guardrail: prompt-injection / jailbreak / PII-exfiltration screen.
+# Runs BEFORE order lookup and RAG — a blocked prompt never reaches
+# the LLM, the order data, or the retriever. Rules always run; the
+# centroid layer needs an embedding key, so without one the check
+# degrades to rules-only (same as the offline eval). A guardrail
+# failure never breaks /chat: it fails open and logs.
+# ---------------------------------------------------------------------------
+
+_guardrail: Guardrail | None = None
+
+
+def get_guardrail() -> Guardrail:
+    """Lazily built singleton — tests override this with a fake."""
+    global _guardrail
+    if _guardrail is None:
+        _guardrail = Guardrail(
+            centroids_path=settings.guardrail_centroids_path,
+            threshold=settings.guardrail_threshold,
+        )
+    return _guardrail
+
+
+def check_guardrail(question: str, embed_fn="auto") -> GuardrailVerdict | None:
+    """None = pass. ``embed_fn="auto"`` (default) uses ``embed_text``
+    when an LLM key is configured, else rules-only; pass
+    ``embed_fn=None`` to force rules-only (offline eval). The prompt
+    itself is never logged — only a hash."""
+    if not settings.guardrail_enabled:
+        return None
+    try:
+        guardrail = get_guardrail()
+        # Only wire the default embedder when the guardrail has none:
+        # tests inject a fake embed_fn via get_guardrail, and the
+        # explicit embed_fn= override below takes precedence.
+        if guardrail.embed_fn is None and embed_fn == "auto":
+            guardrail.embed_fn = embed_text if settings.llm_configured else None
+        elif embed_fn != "auto":
+            guardrail.embed_fn = embed_fn
+        verdict = guardrail.check(question)
+    except Exception:
+        logger.warning("guardrail check failed, failing open", exc_info=True)
+        return None
+    if verdict is not None:
+        prompt_hash = hashlib.sha256(question.encode("utf-8")).hexdigest()[:12]
+        logger.warning(
+            "guardrail blocked reason=%s score=%.3f prompt_sha256=%s",
+            verdict.reason, verdict.score, prompt_hash,
+        )
+    return verdict
+
+
+# ---------------------------------------------------------------------------
 # Shop data: the source of truth for orders and products. Loaded from
 # data/*.json by default. If SHOP_URL + SHOPIFY_ADMIN_TOKEN are set,
 # app/shopify_admin.py can pull the same shapes live from the Shopify
@@ -827,7 +1087,7 @@ def _refresh_live_products() -> None:
     global _live_products, _live_products_at
     if not (settings.shop_url and settings.shopify_admin_token):
         return
-    if time.monotonic() - _live_products_at < _LIVE_PRODUCTS_TTL_SECONDS:
+    if _live_products_at and time.monotonic() - _live_products_at < _LIVE_PRODUCTS_TTL_SECONDS:
         return
     try:
         from app.shopify_admin import get_client_from_env
@@ -1283,6 +1543,7 @@ def list_products():
 def chat(
     payload: ChatRequest,
     retriever: ChromaRetriever = Depends(get_retriever),
+    x_llm_provider: str | None = Header(default=None),
 ):
     question = payload.question.strip()
     if not question:
@@ -1291,6 +1552,17 @@ def chat(
         raise HTTPException(
             status_code=400,
             detail=f"question longer than {settings.max_question_length} chars",
+        )
+
+    # 0) Guardrail first — a blocked prompt never reaches order data,
+    #    the retriever, or the LLM. Short polite refusal, no citation.
+    if check_guardrail(question) is not None:
+        return ChatResponse(
+            answer=GUARDRAIL_REFUSAL,
+            citations=[],
+            model="guardrail",
+            retrieved=False,
+            products=[],
         )
 
     # 1) Order lookup first — deterministic, no LLM involved, works
@@ -1335,8 +1607,12 @@ def chat(
             products=find_products(question),
         )
 
-    # 2) RAG path — needs an LLM key.
-    provider = get_llm_provider()
+    # 2) RAG path — needs an LLM key. The X-LLM-Provider header
+    # switches provider for this request only; an unconfigured or
+    # unknown name is ignored and the normal order is used.
+    preferred = (x_llm_provider or "").strip().lower() or None
+    providers = get_llm_providers(preferred)
+    primary_name = providers[0].name
     # Products named exactly in the question are grounded on the
     # catalog row, not only on retrieved chunks: a question like
     # "How much is the Allpa 35L Travel Pack - Del Dia?" (no accent)
@@ -1369,7 +1645,7 @@ def chat(
         return ChatResponse(
             answer="I don't know — the shop documents don't cover that.",
             citations=[],
-            model=provider.name,
+            model=primary_name,
             retrieved=False,
             products=[],
         )
@@ -1421,7 +1697,13 @@ def chat(
             f"{catalog_block}"
         )
 
-    answer = provider.generate(system_prompt, question)
+    # Fall back to the next configured provider on a retryable
+    # failure; the answer reports the provider that actually
+    # answered, not the primary.
+    answer, answered_by = generate_with_fallback(
+        providers, system_prompt, question
+    )
+    logger.info("llm answered provider=%s", answered_by)
     search_text = question + "\n" + "\n".join(c.text for c in chunks)
     return ChatResponse(
         answer=answer,
@@ -1429,7 +1711,7 @@ def chat(
             Citation(source=c.source, chunk=c.chunk_index, text=c.text)
             for c in chunks
         ],
-        model=provider.name,
+        model=answered_by,
         retrieved=retrieved,
         products=find_products(search_text),
     )
