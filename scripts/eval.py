@@ -77,6 +77,13 @@ def run_offline(cases):
     from ingest import chunk_documents, load_documents
 
     main.settings.data_dir = str(ROOT / "data")
+    main.settings.docs_dir = str(ROOT / "docs")
+    # The eval set is written against the shipped snapshot (Cotopaxi
+    # orders #1001-#1008). A developer's .env may configure a live
+    # dev store whose orders differ — the offline eval must measure
+    # the snapshot, not whatever store happens to be configured.
+    main.settings.shop_url = None
+    main.settings.shopify_admin_token = None
     main._shop_data.clear()
     docs = load_documents(ROOT / "docs")
     chunks = chunk_documents(docs)
@@ -88,6 +95,11 @@ def run_offline(cases):
     for case in cases:
         q = case["question"]
         order_id = main.extract_order_id(q)
+        # Deterministic doc answers (size / no-ship) run here exactly
+        # as they do in /chat — offline measures the same code path.
+        det = None
+        if order_id is None:
+            det = main.lookup_size(q) or main.lookup_no_ship_country(q)
         if order_id is not None:
             order = main.get_order(order_id)
             if order is None:
@@ -100,6 +112,9 @@ def run_offline(cases):
             else:
                 answer = main.order_answer(order)
                 citations = [{"source": f"orders/{order.id}", "chunk": 0}]
+        elif det is not None:
+            answer, source, _model = det
+            citations = [{"source": source, "chunk": 0}]
         else:
             product_names = tuple(p.name for p in main.find_products(q))
             result = index.search(q, top_k=top_k, product_names=product_names)
