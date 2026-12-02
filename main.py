@@ -32,9 +32,13 @@ Design decisions (the parts clients check)
   without a key, and why a blank question is rejected with 422 even
   when no key is set (FastAPI solves dependencies before validating
   the body, so a provider dependency would turn that 422 into a 500).
-- Retrieval is optional and degrading, never fatal: if ``chroma_db/`` is
-  missing or empty, ``/chat`` still answers, with ``citations: []``.
-  A broken vector store must not take the whole API down.
+- Retrieval is hybrid (vector + BM25, fused by reciprocal rank
+  fusion) and optional and degrading, never fatal: if ``chroma_db/``
+  is missing or empty, ``/chat`` still answers, with ``citations: []``.
+  A broken vector store must not take the whole API down. A relevance
+  threshold (``RETRIEVAL_MIN_BM25_SCORE``, default 3.0) refuses
+  deterministically when no chunk matches the question lexically and
+  no catalog product is named — weak chunks never reach the LLM.
 - Shop data (``data/products.json``, ``data/orders.json``) is the source
   of truth for order status and availability. Products carry only
   ``in_stock`` (bool) — Shopify's public catalog does not publish
@@ -69,6 +73,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -158,6 +163,9 @@ class Settings:
     )
     retrieval_top_k: int = field(
         default_factory=lambda: int(os.getenv("RETRIEVAL_TOP_K", "3"))
+    )
+    retrieval_min_bm25_score: float = field(
+        default_factory=lambda: float(os.getenv("RETRIEVAL_MIN_BM25_SCORE", "3.0"))
     )
     max_question_length: int = field(
         default_factory=lambda: int(os.getenv("MAX_QUESTION_LENGTH", "2000"))
@@ -405,9 +413,152 @@ def get_llm_provider() -> LLMProvider:
 
 
 # ---------------------------------------------------------------------------
-# Retrieval: Chroma, lazy and fault-tolerant. Imported lazily so the API
-# boots and serves /health even on a machine without chromadb installed.
+# Retrieval: hybrid vector (Chroma) + lexical (BM25), fused by
+# reciprocal rank fusion. Imported lazily so the API boots and serves
+# /health even on a machine without chromadb installed.
+#
+# Why hybrid: vector search alone mis-ranks similar product names —
+# "How much is the Allpa 35L Travel Pack - Del Dia?" retrieved the
+# Tasra Del Día chunk, because embeddings blur the name tokens. BM25
+# ranks exact name tokens, and the fusion keeps the vector side's
+# paraphrase tolerance. The offline eval (scripts/eval.py) runs the
+# BM25 half of this same code, so its numbers measure the real
+# lexical path instead of a throwaway keyword stand-in.
 # ---------------------------------------------------------------------------
+
+# Stopwords carry no topical signal for lexical retrieval. Without
+# them a question like "If I buy just the Crew Sweater, do I get free
+# shipping?" ranks on "just" (rare in the KB, so high rarity weight)
+# and "the"/"get" (policy boilerplate) above the shipping-policy
+# chunk that actually answers it. (Same list as the sibling repo's
+# BM25 retriever.)
+_RETRIEVAL_STOPWORDS = {
+    "a", "an", "the", "and", "or", "but", "if", "of", "to", "in", "on", "at", "by", "for", "with", "from", "as", "is", "am", "are", "was", "were", "be", "been", "being", "do", "does", "did", "doing", "have", "has", "had", "having", "can", "could", "will", "would", "should", "may", "might", "must", "shall", "you", "your", "yours", "we", "our", "ours", "they", "their", "them", "he", "she", "it", "its", "this", "that", "these", "those", "there", "here", "what", "when", "where", "which", "who", "whom", "why", "how", "all", "any", "both", "each", "few", "more", "most", "other", "some", "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too", "very", "just", "also", "then", "once", "about", "into", "over", "under", "after", "before", "between", "through", "during", "against", "per", "via", "get",
+}
+
+
+def fold_accents(text: str) -> str:
+    """Strip accents so "Del Dia" matches "Del Día": the ASCII-only
+    tokenizer would otherwise split "Día" into "d" + "a"."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
+def tokenize(text: str) -> list[str]:
+    """Accent-folded lowercase alphanumeric tokens (>= 3 chars),
+    stopwords dropped. Shared by BM25 and the eval's coverage check."""
+    return [
+        t
+        for t in re.findall(r"[a-z0-9]+", fold_accents(text).lower())
+        if len(t) >= 3 and t not in _RETRIEVAL_STOPWORDS
+    ]
+
+
+def heading_tokens(text: str) -> list[str]:
+    """Tokens of a chunk's "## " heading lines — the product name or
+    policy section title. A question naming a product should rank
+    that product's own chunk first."""
+    return tokenize("\n".join(line for line in text.split("\n") if line.startswith("## ")))
+
+
+class BM25Index:
+    """Lexical retrieval over the chunked KB (rank_bm25).
+
+    Two signals beyond plain BM25, both calibrated on the 34-case
+    eval (scripts/eval.py):
+    - a chunk's "## " heading tokens count HEADING_REPEATS times
+      (BM25F-style): the heading is the chunk's identity, and a
+      question naming it should rank it first;
+    - when the question names a catalog product, the chunk whose
+      heading IS that product gets +NAME_BOOST. Plain BM25 ranks the
+      wrong product for "How much is the Allpa 35L Travel Pack -
+      Del Dia?": the rare variant tokens "del"/"dia" outweigh the
+      product name itself, so the Tasra Del Día chunk outranks the
+      Allpa 35L chunk. The boost is a fact from data/products.json,
+      never invented.
+    """
+
+    HEADING_REPEATS = 2
+    NAME_BOOST = 10.0
+
+    def __init__(self, chunks: list[RetrievedChunk]) -> None:
+        self.chunks = list(chunks)
+        self._bm25 = None
+        if not chunks:
+            return
+        try:
+            from rank_bm25 import BM25Okapi  # type: ignore[import-untyped]
+        except ImportError:
+            logger.warning("rank_bm25 not installed, BM25 retrieval disabled")
+            return
+        self._bm25 = BM25Okapi([self._doc_tokens(c.text) for c in chunks])
+
+    @classmethod
+    def _doc_tokens(cls, text: str) -> list[str]:
+        return tokenize(text) + heading_tokens(text) * cls.HEADING_REPEATS
+
+    def available(self) -> bool:
+        return self._bm25 is not None
+
+    def search(
+        self,
+        question: str,
+        top_k: int,
+        product_names: tuple[str, ...] = (),
+    ) -> RetrievalResult:
+        if self._bm25 is None:
+            return RetrievalResult(chunks=[], best_bm25_score=0.0)
+        query_tokens = tokenize(question)
+        if not query_tokens:
+            return RetrievalResult(chunks=[], best_bm25_score=0.0)
+        scores = [float(s) for s in self._bm25.get_scores(query_tokens)]
+        if product_names:
+            folded_names = [fold_accents(n).lower() for n in product_names]
+            for i, chunk in enumerate(self.chunks):
+                heading = fold_accents(
+                    "\n".join(
+                        line
+                        for line in chunk.text.split("\n")
+                        if line.startswith("## ")
+                    )
+                ).lower()
+                if heading and any(name in heading for name in folded_names):
+                    scores[i] += self.NAME_BOOST
+        order = sorted(range(len(scores)), key=lambda i: -scores[i])
+        best = scores[order[0]] if order else 0.0
+        ranked = [
+            RetrievedChunk(
+                source=self.chunks[i].source,
+                chunk_index=self.chunks[i].chunk_index,
+                text=self.chunks[i].text,
+                score=scores[i],
+                bm25_score=scores[i],
+            )
+            for i in order[:top_k]
+            if scores[i] > 0
+        ]
+        return RetrievalResult(chunks=ranked, best_bm25_score=best)
+
+
+def reciprocal_rank_fusion(
+    ranked_lists: list[list[RetrievedChunk]], k: int = 60
+) -> dict[tuple[str, int], float]:
+    """Fuse ranked lists from different retrievers by rank, not score:
+    vector distances and BM25 scores live in different units and must
+    never be added raw. A chunk ranked #1 by both sides scores
+    2/(k+1); #1 by one side only, half that. k=60 is the standard
+    RRF constant (Cormack et al., 2009)."""
+    fused: dict[tuple[str, int], float] = {}
+    for ranked in ranked_lists:
+        for rank, chunk in enumerate(ranked, start=1):
+            key = (chunk.source, chunk.chunk_index)
+            fused[key] = fused.get(key, 0.0) + 1.0 / (k + rank)
+    return fused
+
+
+# Candidates each side contributes to the fusion; the fused top-k is
+# settings.retrieval_top_k. 10 is plenty for a 92-chunk KB and keeps
+# the fusion cheap.
+_FUSION_CANDIDATE_K = 10
 
 
 @dataclass
@@ -415,12 +566,29 @@ class RetrievedChunk:
     source: str
     chunk_index: int
     text: str
+    # Fused RRF score (live) or raw BM25 score (BM25-only path).
+    score: float = 0.0
+    # Raw BM25 score of this chunk for the question; 0.0 when the
+    # chunk came from the vector side only.
+    bm25_score: float = 0.0
+
+
+@dataclass
+class RetrievalResult:
+    chunks: list[RetrievedChunk]
+    # Best raw BM25 score over the whole corpus for this question —
+    # the absolute relevance signal the threshold reads. A question
+    # with no topical overlap scores ~0; covered questions in the
+    # 34-case eval score >= 4.58 (see Settings.retrieval_min_bm25_score).
+    best_bm25_score: float = 0.0
 
 
 class ChromaRetriever:
     def __init__(self, settings_: Settings) -> None:
         self._settings = settings_
         self._collection = None
+        self._bm25_index: BM25Index | None = None
+        self._bm25_count: int | None = None
 
     def _get_collection(self):
         if self._collection is not None:
@@ -439,33 +607,108 @@ class ChromaRetriever:
         except Exception:  # noqa: BLE001 - retrieval is best-effort
             return False
 
-    def retrieve(self, question: str) -> list[RetrievedChunk]:
+    def _get_bm25_index(self) -> BM25Index | None:
+        """Lexical index over the same chunks the vector store holds,
+        so both sides always rank the same corpus. Rebuilt when the
+        collection size changes; /admin/docs invalidates it explicitly
+        after re-indexing (a replace keeps the count)."""
         try:
             collection = self._get_collection()
-            if collection.count() == 0:
-                return []
-            query_embedding = embed_text(question)
-            results = collection.query(
-                query_embeddings=[query_embedding],
-                n_results=self._settings.retrieval_top_k,
-                include=["documents", "metadatas", "distances"],
-            )
-        except Exception:
-            logger.exception("retrieval failed, continuing without context")
-            return []
-        chunks: list[RetrievedChunk] = []
-        documents = (results.get("documents") or [[]])[0]
-        metadatas = (results.get("metadatas") or [[]])[0]
-        for doc, meta in zip(documents, metadatas):
-            meta = meta or {}
-            chunks.append(
+            count = collection.count()
+        except Exception:  # noqa: BLE001 - retrieval is best-effort
+            return None
+        if self._bm25_index is None or self._bm25_count != count:
+            try:
+                stored = collection.get()
+            except Exception:
+                logger.exception("bm25 corpus read failed")
+                return None
+            documents = stored.get("documents") or []
+            metadatas = stored.get("metadatas") or []
+            chunks = [
                 RetrievedChunk(
-                    source=str(meta.get("source", "docs")),
-                    chunk_index=int(meta.get("chunk_index", 0)),
+                    source=str((meta or {}).get("source", "docs")),
+                    chunk_index=int((meta or {}).get("chunk_index", 0)),
                     text=doc,
                 )
+                for doc, meta in zip(documents, metadatas)
+            ]
+            self._bm25_index = BM25Index(chunks)
+            self._bm25_count = count
+        return self._bm25_index
+
+    def invalidate_bm25(self) -> None:
+        """Drop the cached lexical index — call after re-indexing docs."""
+        self._bm25_index = None
+        self._bm25_count = None
+
+    def retrieve(
+        self, question: str, product_names: tuple[str, ...] = ()
+    ) -> RetrievalResult:
+        """Hybrid retrieval: vector top-k and BM25 top-k, fused by RRF
+        into settings.retrieval_top_k chunks. Either side may fail
+        (no embedding key, empty collection, missing rank_bm25) — the
+        other side still answers, and an empty result means "nothing
+        in the KB covers this", never an error."""
+        vector_ranked: list[RetrievedChunk] = []
+        try:
+            collection = self._get_collection()
+            count = collection.count()
+            if count > 0:
+                query_embedding = embed_text(question)
+                results = collection.query(
+                    query_embeddings=[query_embedding],
+                    n_results=min(_FUSION_CANDIDATE_K, count),
+                    include=["documents", "metadatas", "distances"],
+                )
+                documents = (results.get("documents") or [[]])[0]
+                metadatas = (results.get("metadatas") or [[]])[0]
+                for doc, meta in zip(documents, metadatas):
+                    meta = meta or {}
+                    vector_ranked.append(
+                        RetrievedChunk(
+                            source=str(meta.get("source", "docs")),
+                            chunk_index=int(meta.get("chunk_index", 0)),
+                            text=doc,
+                        )
+                    )
+        except Exception:
+            logger.exception("vector retrieval failed, continuing with BM25 only")
+        bm25_result = RetrievalResult(chunks=[], best_bm25_score=0.0)
+        bm25_index = self._get_bm25_index()
+        if bm25_index is not None:
+            try:
+                bm25_result = bm25_index.search(
+                    question, _FUSION_CANDIDATE_K, product_names
+                )
+            except Exception:
+                logger.exception("bm25 retrieval failed")
+        if not vector_ranked and not bm25_result.chunks:
+            return RetrievalResult(
+                chunks=[], best_bm25_score=bm25_result.best_bm25_score
             )
-        return chunks
+        fused = reciprocal_rank_fusion([vector_ranked, bm25_result.chunks])
+        by_key = {
+            (c.source, c.chunk_index): c
+            for c in vector_ranked + bm25_result.chunks
+        }
+        bm25_by_key = {
+            (c.source, c.chunk_index): c.bm25_score for c in bm25_result.chunks
+        }
+        ranked_keys = sorted(fused, key=lambda key: -fused[key])[
+            : self._settings.retrieval_top_k
+        ]
+        chunks = [
+            RetrievedChunk(
+                source=key[0],
+                chunk_index=key[1],
+                text=by_key[key].text,
+                score=fused[key],
+                bm25_score=bm25_by_key.get(key, 0.0),
+            )
+            for key in ranked_keys
+        ]
+        return RetrievalResult(chunks=chunks, best_bm25_score=bm25_result.best_bm25_score)
 
 
 def embed_text(text: str) -> list[float]:
@@ -562,6 +805,30 @@ def load_shop_data(data_dir: str | None = None) -> dict[str, Any]:
     base = Path(data_dir or settings.data_dir)
     products = _load_json(base / "products.json")
     orders = _load_json(base / "orders.json")
+    # Live store first: when the Admin API is configured, prefer the
+    # real store's products/orders (same normalized shapes as the local
+    # files). Any failure (network, auth, bad token) falls back to the
+    # local snapshot and logs a warning — the agent never goes down
+    # because the store is unreachable.
+    if settings.shop_url and settings.shopify_admin_token:
+        try:
+            from app.shopify_admin import get_client_from_env
+
+            client = get_client_from_env()
+            live_products = client.list_products()
+            live_orders = client.list_orders()
+            products = {"shop": products.get("shop", {}), "products": live_products}
+            orders = {"orders": live_orders}
+            logger.info(
+                "shop data: live Shopify Admin API (%d products, %d orders)",
+                len(live_products),
+                len(live_orders),
+            )
+        except Exception:
+            logger.warning(
+                "shop data: live Shopify fetch failed, using local snapshot",
+                exc_info=True,
+            )
     _shop_data = {
         "shop": products.get("shop", {}),
         "products": products.get("products", []),
@@ -778,15 +1045,42 @@ def chat(
 
     # 2) RAG path — needs an LLM key.
     provider = get_llm_provider()
-    chunks = retriever.retrieve(question)
-    retrieved = bool(chunks)
     # Products named exactly in the question are grounded on the
-    # catalog row, not only on vector chunks: a question like
+    # catalog row, not only on retrieved chunks: a question like
     # "How much is the Allpa 35L Travel Pack - Del Dia?" (no accent)
     # retrieves Del Día chunks for OTHER products and the draft
     # over-refuses, even though the catalog row answers it. The
     # catalog lines are facts from data/products.json, never invented.
+    # The names are also passed to retrieval, so the BM25 side ranks
+    # the named product's own chunk first (see BM25Index).
     matched = find_products(question)
+    result = retriever.retrieve(
+        question, product_names=tuple(p.name for p in matched)
+    )
+    chunks = result.chunks
+    retrieved = bool(chunks)
+    # Relevance threshold: when no chunk matches the question
+    # lexically (best BM25 below the threshold) and no catalog
+    # product is named, refuse deterministically instead of asking
+    # the LLM to answer from weak chunks — a weak chunk is how a
+    # wrong price or a hallucinated answer gets served. This also
+    # saves an LLM call. The LLM stays the backstop for questions
+    # that pass the threshold but whose chunks still do not cover
+    # them (e.g. flight booking, which shares tokens with the
+    # size guide). Default 3.0: covered questions in the 34-case
+    # eval score >= 4.58, no-coverage questions score <= 2.48.
+    if not matched and result.best_bm25_score < settings.retrieval_min_bm25_score:
+        logger.info(
+            "below relevance threshold (best_bm25=%.2f), refusing",
+            result.best_bm25_score,
+        )
+        return ChatResponse(
+            answer="I don't know — the shop documents don't cover that.",
+            citations=[],
+            model=provider.name,
+            retrieved=False,
+            products=[],
+        )
     catalog_block = ""
     if matched:
         lines = "\n".join(
@@ -887,4 +1181,8 @@ def admin_upload_doc(
         embeddings=embeddings,
     )
     logger.info("re-indexed %s (%d chunks)", source, len(chunks))
+    # The vector collection changed, so the cached BM25 index over it
+    # is stale (a replace can keep the chunk count). Drop it; the
+    # next retrieve rebuilds it from the collection.
+    get_retriever().invalidate_bm25()
     return {"filename": payload.filename, "chunks": len(chunks), "source": source}
