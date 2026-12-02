@@ -91,12 +91,54 @@ def test_normalize_product_out_of_stock():
     assert p["price"] == 157.5
 
 
+def test_normalize_product_live_shape_no_available_flag():
+    # Live REST variants carry no "available" key (verified 2026-12-02
+    # against a real dev store): stock must come from inventory fields.
+    base = {**REST_PRODUCT, "variants": [
+        {"title": "Default", "price": "600.00",
+         "inventory_management": "shopify",
+         "inventory_quantity": 50, "inventory_policy": "deny"},
+    ]}
+    assert normalize_product(base, SHOP_URL)["in_stock"] is True
+
+    oos = {**REST_PRODUCT, "variants": [
+        {"title": "Default", "price": "600.00",
+         "inventory_management": "shopify",
+         "inventory_quantity": 0, "inventory_policy": "deny"},
+    ]}
+    assert normalize_product(oos, SHOP_URL)["in_stock"] is False
+
+    oversell = {**REST_PRODUCT, "variants": [
+        {"title": "Default", "price": "600.00",
+         "inventory_management": "shopify",
+         "inventory_quantity": 0, "inventory_policy": "continue"},
+    ]}
+    assert normalize_product(oversell, SHOP_URL)["in_stock"] is True
+
+
 def test_normalize_order_maps_rest_shape():
     o = normalize_order(REST_ORDER)
     assert o["id"] == "1002"  # "#1002" -> "1002", matching local orders
     assert o["customer"] == "Liam Nguyen"
     assert o["status"] == "shipped"  # fulfilled -> shipped
     assert o["total"] == 161.25
+
+
+def test_normalize_order_reads_tracking_from_fulfillments():
+    # Live REST orders nest tracking on fulfillments (verified 2026-12-02
+    # against a real dev store); the agent must surface it.
+    live = {
+        **REST_ORDER,
+        "fulfillment_status": "fulfilled",
+        "fulfillments": [
+            {"status": "success", "tracking_company": "UPS",
+             "tracking_number": "1Z999AA10123456784"},
+        ],
+    }
+    o = normalize_order(live)
+    assert o["status"] == "shipped"
+    assert o["carrier"] == "UPS"
+    assert o["tracking_number"] == "1Z999AA10123456784"
     assert len(o["items"]) == 2
     assert o["items"][0]["product_id"] == "7919992406077"
     assert o["test_order"] is False  # a live order is not a test order
