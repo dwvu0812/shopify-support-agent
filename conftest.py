@@ -17,4 +17,6 @@ def _no_live_shopify(monkeypatch):
 
     monkeypatch.setattr(main.settings, "shop_url", None)
     monkeypatch.setattr(main.settings, "shopify_admin_token", None)
+    main._live_products = None
+    main._live_products_at = 0.0
 
