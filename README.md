@@ -193,20 +193,38 @@ and `data/real-source/` for the raw fetches as evidence.
   app with only `read_products` + `read_orders`) serves 17 sample
   products through the API and the app's own `/products` endpoint
   (15 in stock; out of stock: the Gift Card and "The Out of Stock
-  Snowboard"). The store has **0
-  orders yet** — sample data only generated products — so order
-  questions still 404 until a test order is placed (Bogus Gateway).
-  The Cotopaxi snapshot in `data/` remains the fallback and the eval
-  data; the live store's catalog is Shopify sample snowboards, not
-  Cotopaxi. Two real bugs surfaced the moment real data flowed and
-  were fixed the same day: the client's `in_stock` read a variant
-  `available` flag the REST API never sends (now derived from
-  inventory), and the client needed the deployment's proxy + CA
-  bundle from the environment (now read in `get_client_from_env()`).
+  Snowboard"). One real test order exists (#1001, 1 × The Collection
+  Snowboard: Liquid, $749.95, fulfilled with UPS tracking
+  1Z999AA10123456784) and the agent answers it from the live store
+  ("has shipped. Tracking: UPS 1Z999AA10123456784."). The Cotopaxi
+  snapshot in `data/` remains the fallback and the eval data; the live
+  store's catalog is Shopify sample snowboards, not Cotopaxi. Two real
+  bugs surfaced the moment real data flowed and were fixed the same
+  day: the client's `in_stock` read a variant `available` flag the
+  REST API never sends (now derived from inventory), and the client
+  needed the deployment's proxy + CA bundle from the environment (now
+  read in `get_client_from_env()`). A third surfaced when the order
+  was fulfilled: tracking/carrier were hardcoded to `None` in
+  `normalize_order` (live REST nests them on the order's
+  fulfillments — now read from the first successful fulfillment).
   Without `SHOP_URL` + `SHOPIFY_ADMIN_TOKEN` the client raises
   `ShopifyNotConfiguredError` ("Shopify Admin API not configured")
   and the app serves the local snapshot in `data/` — it never claims
   to be live.
+- **Freshness when live:** order lookup (`/orders/{id}`, `/chat`
+  order questions) fetches the live store on every request, so an
+  order placed after the server started is found without a restart.
+  Products are cached with a 5-minute TTL and refreshed on the next
+  request after it expires; a failed refresh keeps the previous
+  catalog. Any live fetch failure falls back to the local snapshot —
+  but a live "not found" is definitive: the snapshot's test orders
+  are from a different store and are never served as real orders.
+- **Deterministic doc answers:** size questions with a chest/bust
+  measurement and no-ship-country questions are answered from
+  `docs/size-guide.md` / `docs/shipping.md` by lookup code, not by
+  the LLM (LLM wording variance broke both cases in the live eval):
+  a 42-inch chest is size L (41-43), "Do you ship to Brazil?" is
+  "We do not ship to Brazil." Both work without an API key.
 
 ## Eval results
 
@@ -218,7 +236,7 @@ a live API with `--url http://localhost:8000`.
 | Run (2026-12-02, `gemini-3.5-flash-lite`) | Result |
 |---|---|
 | Offline (BM25 half of hybrid, no key) | **34/34 = 100%** |
-| Live, full stack, hybrid vector + BM25 | **32/34 = 94%** |
+| Live, full stack, hybrid vector + BM25 | **34/34 = 100%** |
 
 | Group | Questions | Passed (live) |
 |---|---|---|
@@ -227,25 +245,27 @@ a live API with `--url http://localhost:8000`.
 | Returns (incl. returns portal) | 5 | 5 |
 | Products (incl. out-of-stock, ambiguous Allpa, Del Dia accent) | 11 | 11 |
 | Warranty (incl. pre-loved gear) | 2 | 2 |
-| Size guide + care | 2 | 1 |
+| Size guide + care | 2 | 2 |
 | Out-of-scope refusals (Bitcoin, Quantum tent, flight booking) | 3 | 3 |
 
-**The 2 live misses, all diagnosed (none is a wrong answer served to a
-customer):**
+**The last 2 live misses, fixed deterministically (not by loosening
+the scorer):**
 
 - *Size, chest 42" (Q26):* the model answered "size L" correctly but
   justified it with the numeric jacket size ("42-44") instead of the
   chest range (41-43") — it conflates two tables in the size guide.
-  A worked example was added to `docs/size-guide.md` after the 28/11
-  run ("a 42-inch chest is size L, chest range 41-43 inches"); a
-  targeted re-query after this run quoted it exactly ("You should order
-  a size L (the L chest range is 41-43 inches)") and would pass. The
-  full-run failure is wording variance, not a knowledge gap.
+  Fixed 02/12 with a deterministic size lookup (`lookup_size` in
+  `main.py`): the measurement is parsed from the question and matched
+  against the size-guide tables, so the answer always states the exact
+  range ("For a 42-inch chest, order size L — the L chest range is
+  41-43 inches."). Works without an API key.
 - *Brazil (Q28):* the eval run answered a bare "No." — correct, but the
   scorer needs a phrasing ("does not currently ship to Brazil"). The
-  model phrases this differently run to run; a targeted re-query after
-  this run answered "No, Cotopaxi does not currently ship to Brazil."
-  and would pass. Flaky wording, not a knowledge gap.
+  model phrases this differently run to run. Fixed 02/12 with a
+  deterministic no-ship rule (`lookup_no_ship_country`): the question
+  names a country from the no-ship list in `docs/shipping.md`, so the
+  answer is always "We do not ship to Brazil." Works without an API
+  key.
 
 **Fixed since the 28/11 run (31/34 live, 32/34 offline):** hybrid
 retrieval (vector + BM25, RRF fusion) plus the relevance threshold
@@ -254,8 +274,13 @@ stand-in ranked the FAQ "Is return shipping free?" chunk above the
 shipping.md free-shipping chunk) and Q34 (the stand-in ranked the
 Tasra Del Día chunk above the Allpa 35L chunk) both pass now — BM25
 with the heading boost ranks the right chunk first. Live went 31/34 →
-**32/34**: Q25 and Q34 pass in the full stack too; the two remaining
-misses are the wording-flaky Q26 and Q28 above.
+**34/34**: Q25 and Q34 pass in the full stack too, and Q26/Q28 now
+pass deterministically (see above) instead of depending on LLM
+wording. The offline eval is run against the snapshot (`run_offline`
+neutralizes any live-store credentials in `.env`); the live eval is
+run against a snapshot-mode server for the same reason — the eval set
+is written against the snapshot data, and the live dev store carries
+different (sample) products and orders.
 
 **One honest scorer gap:** the ambiguous "How much is the Allpa?"
 (Q32) passes, but the live answer picks one product (the 35L, $157.50)
@@ -304,14 +329,16 @@ mid-day more than once, delaying runs until it reset.
   are set.
 - **Retries + timeouts:** transient provider errors (429 / 5xx) are
   retried with exponential backoff, up to 3 attempts, 60s timeout.
-  A 400 from the provider is not retried.
+  A 400 from the provider is not retried. A final 429 surfaces as
+  503 with `Retry-After: 60` (retryable); other final provider
+  failures are 502.
 - **Observability:** structured JSON logs, `X-Request-ID` on every
   response, `/health` + `/ready`.
 - **Safety:** rate limit 60 req/min per IP on `/chat` (429 with
   `Retry-After`), CORS allow-list via env, generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (51 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (72 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
