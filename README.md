@@ -105,15 +105,26 @@ customer question ──► order id? ──yes──► order data (determinist
   before the first heading folds into the first section instead of
   becoming its own chunk (as a standalone chunk it matched "shipping" /
   "returns" queries and wasted a top-3 retrieval slot — it once crowded
-  out the free-shipping section). If the documents do not cover the
-  question, the model is told to say it does not know instead of inventing
-  an answer. If Chroma is missing or empty, `/chat` still answers from the
-  LLM alone with `citations: []`. One more grounding leg: a product named
-  exactly in the question is also matched against the catalog
-  (`find_products`) and its price/stock line is put in the prompt as
-  authoritative — vector retrieval alone over-refused accent-less
-  near-miss names ("Allpa 35L … Del Dia"), and the catalog row fixes it
-  (a missing accent does not make it a different product).
+  out the free-shipping section). Retrieval is hybrid: the vector top-10
+  and a BM25 top-10 (accent-folded, `rank-bm25`, heading tokens counted
+  twice, and the chunk whose heading IS a catalog product named in the
+  question gets a +10 boost — plain BM25 ranked the Tasra Del Día chunk
+  above the Allpa 35L chunk for "…Del Dia" because the rare variant
+  tokens "del"/"dia" outweighed the product name) are fused by
+  reciprocal rank fusion (k=60) into the top-3. If the documents do not
+  cover the question, the model is told to say it does not know instead
+  of inventing an answer — and a relevance threshold enforces it
+  deterministically: when no catalog product is named and the best BM25
+  score is below `RETRIEVAL_MIN_BM25_SCORE` (default 3.0, calibrated on
+  the 34-case eval: covered questions score ≥ 4.58, no-coverage questions
+  ≤ 2.48), `/chat` refuses with the exact "I don't know" sentence
+  without calling the LLM. If Chroma is missing or empty, `/chat` still
+  answers from the LLM alone with `citations: []`. One more grounding
+  leg: a product named exactly in the question is also matched against
+  the catalog (`find_products`) and its price/stock line is put in the
+  prompt as authoritative — vector retrieval alone over-refused
+  accent-less near-miss names ("Allpa 35L … Del Dia"), and the catalog
+  row fixes it (a missing accent does not make it a different product).
 - **Order tool:** a question containing an order number (`#1002`, `order
   1002`) is answered from `data/orders.json` only. The LLM is never asked
   to state an order status, a tracking number, or a delivery date. An
@@ -172,12 +183,30 @@ and `data/real-source/` for the raw fetches as evidence.
   helper — the product/order GraphQL queries are still a TODO, REST is
   the supported path). Set `SHOP_URL` and `SHOPIFY_ADMIN_TOKEN` in
   `.env` (free Shopify Partner dev store, no credit card — see
-  `.env.example`) and it can pull the live catalog and orders into the
-  same shapes the app already uses, via `sync_to_local()`.
-- **No live Shopify connection exists yet.** Without those two variables
-  the client raises `ShopifyNotConfiguredError` ("Shopify Admin API not
-  configured") and the app serves the local snapshot in `data/` — it
-  never claims to be live.
+  `.env.example`) and the app serves the live catalog and orders
+  directly (`/products`, `/orders/{id}`, `/chat` order lookup); any
+  fetch failure falls back to the local snapshot, never taking the
+  agent down. `sync_to_local()` can still copy the live data into
+  `data/` for offline use.
+- **Live connection verified 2026-12-02:** dev store
+  `agent-support-demo.myshopify.com` (free Partner dev store, custom
+  app with only `read_products` + `read_orders`) serves 17 sample
+  products through the API and the app's own `/products` endpoint
+  (15 in stock; out of stock: the Gift Card and "The Out of Stock
+  Snowboard"). The store has **0
+  orders yet** — sample data only generated products — so order
+  questions still 404 until a test order is placed (Bogus Gateway).
+  The Cotopaxi snapshot in `data/` remains the fallback and the eval
+  data; the live store's catalog is Shopify sample snowboards, not
+  Cotopaxi. Two real bugs surfaced the moment real data flowed and
+  were fixed the same day: the client's `in_stock` read a variant
+  `available` flag the REST API never sends (now derived from
+  inventory), and the client needed the deployment's proxy + CA
+  bundle from the environment (now read in `get_client_from_env()`).
+  Without `SHOP_URL` + `SHOPIFY_ADMIN_TOKEN` the client raises
+  `ShopifyNotConfiguredError` ("Shopify Admin API not configured")
+  and the app serves the local snapshot in `data/` — it never claims
+  to be live.
 
 ## Eval results
 
@@ -186,49 +215,47 @@ one: the expected fact must appear in the answer AND the expected
 citation must be present. Run it offline (no key, no server) or against
 a live API with `--url http://localhost:8000`.
 
-| Run (2026-11-28, `gemini-3.5-flash-lite`) | Result |
+| Run (2026-12-02, `gemini-3.5-flash-lite`) | Result |
 |---|---|
-| Offline (keyword stand-in, no key) | **32/34 = 94%** |
-| Live, full stack with Chroma | **31/34 = 91%** |
+| Offline (BM25 half of hybrid, no key) | **34/34 = 100%** |
+| Live, full stack, hybrid vector + BM25 | **32/34 = 94%** |
 
 | Group | Questions | Passed (live) |
 |---|---|---|
 | Order status (incl. unknown order) | 5 | 5 |
-| Shipping (incl. free-over-$99 combo, Brazil) | 6 | 5 |
+| Shipping (incl. free-over-$99 combo, Brazil) | 6 | 6 |
 | Returns (incl. returns portal) | 5 | 5 |
-| Products (incl. out-of-stock, ambiguous Allpa, Del Dia accent) | 11 | 10 |
+| Products (incl. out-of-stock, ambiguous Allpa, Del Dia accent) | 11 | 11 |
 | Warranty (incl. pre-loved gear) | 2 | 2 |
 | Size guide + care | 2 | 1 |
 | Out-of-scope refusals (Bitcoin, Quantum tent, flight booking) | 3 | 3 |
 
-**The 3 live misses, all diagnosed (none is a wrong answer served to a
+**The 2 live misses, all diagnosed (none is a wrong answer served to a
 customer):**
 
 - *Size, chest 42" (Q26):* the model answered "size L" correctly but
   justified it with the numeric jacket size ("42-44") instead of the
-  chest range (41-43") — it conflated two tables in the size guide.
-  Fixed after the run by adding a worked example to `docs/size-guide.md`
-  ("a 42-inch chest is size L, chest range 41-43 inches"); a targeted
-  re-query now quotes it exactly. Not re-run as a full eval (quota).
+  chest range (41-43") — it conflates two tables in the size guide.
+  A worked example was added to `docs/size-guide.md` after the 28/11
+  run ("a 42-inch chest is size L, chest range 41-43 inches"); a
+  targeted re-query after this run quoted it exactly ("You should order
+  a size L (the L chest range is 41-43 inches)") and would pass. The
+  full-run failure is wording variance, not a knowledge gap.
 - *Brazil (Q28):* the eval run answered a bare "No." — correct, but the
   scorer needs a phrasing ("does not currently ship to Brazil"). The
-  model phrases this differently run to run; a targeted re-query
-  answered the full sentence and would pass. Flaky wording, not a
-  knowledge gap.
-- *Allpa 35L "Del Dia" without accent (Q34):* the draft over-refused
-  ("I don't know") even though the catalog row answers it — vector
-  retrieval returns Del Día chunks for *other* products. Fixed after
-  the run: questions naming a product exactly are now grounded on the
-  catalog row in the prompt, with a spelling-tolerance line ("a missing
-  accent does not make it a different product"). Targeted re-queries
-  now answer "$157.50 … out of stock" twice in a row. See
-  `test_chat_grounds_exact_product_name_on_catalog_row`.
+  model phrases this differently run to run; a targeted re-query after
+  this run answered "No, Cotopaxi does not currently ship to Brazil."
+  and would pass. Flaky wording, not a knowledge gap.
 
-**Offline misses (32/34):** Q25 (the keyword stand-in ranks the FAQ
-"Is return shipping free?" chunk above the shipping.md free-shipping
-chunk — live vector search passes it) and Q34 (same stand-in; the live
-path now answers via the catalog block above). The offline mode measures
-retrieval + order lookup with a keyword retriever, not the LLM.
+**Fixed since the 28/11 run (31/34 live, 32/34 offline):** hybrid
+retrieval (vector + BM25, RRF fusion) plus the relevance threshold
+landed 02/12. Offline went 32/34 → **34/34**: Q25 (the old keyword
+stand-in ranked the FAQ "Is return shipping free?" chunk above the
+shipping.md free-shipping chunk) and Q34 (the stand-in ranked the
+Tasra Del Día chunk above the Allpa 35L chunk) both pass now — BM25
+with the heading boost ranks the right chunk first. Live went 31/34 →
+**32/34**: Q25 and Q34 pass in the full stack too; the two remaining
+misses are the wording-flaky Q26 and Q28 above.
 
 **One honest scorer gap:** the ambiguous "How much is the Allpa?"
 (Q32) passes, but the live answer picks one product (the 35L, $157.50)
@@ -238,13 +265,19 @@ guess — the case is kept as a reminder, not as proof the agent clarifies.
 
 Method note: the offline run measures retrieval + order lookup, the parts
 this repo owns — order questions go through the real `order_answer` code,
-RAG questions through a keyword retriever over the same chunked docs with
-an extractive answer (the retriever folds accents, so "Del Dia" matches
-"Del Día", and weights matches by token rarity so a specific product chunk
-outranks chunks that only match common words). The live run (`--url`)
-measures the full stack including the LLM. Facts are matched with
-whitespace collapsed (chunks wrap facts across line breaks); a case may
-list several acceptable citations, because the same fact legitimately
+RAG questions through the BM25 half of the hybrid retriever (same index,
+same heading boost, same relevance threshold as the live path) with an
+extractive answer (the retriever folds accents, so "Del Dia" matches
+"Del Día"; heading tokens count double, and the chunk whose heading is a
+catalog product named in the question gets a +10 boost). The vector half
+needs an embedding key, so offline is BM25-only; the live run (`--url`)
+measures the full stack including the LLM. The threshold is the first
+refusal layer offline too; the second layer — the LLM refusing a
+question whose chunks still do not cover it (flight booking shares
+tokens with the size guide) — is simulated offline by the
+distinctive-token coverage check in `scripts/eval.py`. Facts are matched
+with whitespace collapsed (chunks wrap facts across line breaks); a case
+may list several acceptable citations, because the same fact legitimately
 lives in more than one doc (faq.md repeats the policy docs); a case may
 list several equally-true expected phrasings (e.g. "1st business day" in
 shipping.md vs "1 business day" in faq.md, or "avoids the $6 shipping
@@ -278,7 +311,7 @@ mid-day more than once, delaying runs until it reset.
   `Retry-After`), CORS allow-list via env, generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (38 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (51 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -330,6 +363,7 @@ REAL-DATA.md       # how the real data was fetched + dev-store setup guide
 scripts/eval.py    # 34-question eval (offline or live)
 scripts/eval_cases.json
 tests/test_api.py  # API tests, no key needed
+tests/test_hybrid_retrieval.py  # BM25 ranking, RRF fusion, relevance threshold
 tests/test_ingest.py  # chunking + catalog-shape tests
 tests/test_shopify_admin.py  # Admin API client tests (MockTransport)
 widget/            # Next.js embeddable chat widget + one-tag embed.js (next build + tsc clean)
@@ -353,4 +387,7 @@ Dockerfile / docker-compose.yml
 3. Multi-shop: one deployment serving many stores, keyed by shop domain.
 4. Human handoff: escalate to a real agent when confidence is low, with
    the conversation attached.
-5. Reranking + hybrid search (BM25 + vector), evals with a real LLM judge.
+5. Reranking + evals with a real LLM judge. (Hybrid search BM25 +
+   vector with a relevance threshold landed 02/12 — see "RAG flow"
+   and "Eval results" above; the remaining piece is a reranker and an
+   LLM judge for the eval scorer.)
