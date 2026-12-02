@@ -12,7 +12,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
-from main import RetrievedChunk, app, extract_order_id, get_order, order_answer
+from main import (
+    RetrievalResult,
+    RetrievedChunk,
+    app,
+    extract_order_id,
+    get_order,
+    order_answer,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,14 +41,18 @@ class FakeProvider:
 
 
 class FakeRetriever:
-    def __init__(self, chunks=None):
+    def __init__(self, chunks=None, best_bm25_score=10.0):
+        # Default best score is above the relevance threshold, so
+        # tests about the LLM prompt are not refused by it; the
+        # threshold itself is tested in test_hybrid_retrieval.py.
         self._chunks = chunks or []
+        self._best = best_bm25_score
 
     def available(self) -> bool:
         return bool(self._chunks)
 
-    def retrieve(self, question: str):
-        return self._chunks
+    def retrieve(self, question: str, product_names=()):
+        return RetrievalResult(chunks=self._chunks, best_bm25_score=self._best)
 
 
 def make_client(monkeypatch, chunks=None, provider=None):
@@ -283,3 +294,48 @@ def test_chat_no_catalog_block_for_unnamed_or_unknown_product(monkeypatch):
     assert provider.prompts and "Catalog products named" not in provider.prompts[0]
     client.post("/chat", json={"question": "How much is the Allpa?"})
     assert "Catalog products named" not in provider.prompts[1]
+
+
+def test_load_shop_data_prefers_live_store(monkeypatch):
+    """When the Admin API is configured, products/orders come from the
+    live store, not the local snapshot."""
+    live_products = [
+        {"id": "1", "name": "Live Snowboard", "price": 100.0,
+         "in_stock": True, "variants": ["Default"]}
+    ]
+    live_orders = [
+        {"id": "9001", "customer": "Test Buyer", "status": "processing",
+         "placed_date": "2026-12-02", "items": [], "total": 100.0,
+         "tracking_number": None, "carrier": None,
+         "estimated_delivery": None, "delivered_date": None},
+    ]
+
+    class FakeClient:
+        def list_products(self, limit=250):
+            return live_products
+
+        def list_orders(self, limit=50):
+            return live_orders
+
+    monkeypatch.setattr(main.settings, "shop_url", "https://example.myshopify.com")
+    monkeypatch.setattr(main.settings, "shopify_admin_token", "shpat_test")
+    monkeypatch.setattr(
+        "app.shopify_admin.get_client_from_env", lambda: FakeClient()
+    )
+    data = main.load_shop_data()
+    assert [p["name"] for p in data["products"]] == ["Live Snowboard"]
+    assert "9001" in data["orders"]
+
+
+def test_load_shop_data_falls_back_to_local_when_live_fails(monkeypatch):
+    """A dead/unreachable store must not take the agent down: the local
+    snapshot is the fallback."""
+    monkeypatch.setattr(main.settings, "shop_url", "https://example.myshopify.com")
+    monkeypatch.setattr(main.settings, "shopify_admin_token", "shpat_test")
+    monkeypatch.setattr(
+        "app.shopify_admin.get_client_from_env",
+        lambda: (_ for _ in ()).throw(RuntimeError("store unreachable")),
+    )
+    data = main.load_shop_data()
+    assert len(data["products"]) == 30  # local Cotopaxi snapshot
+    assert "1002" in data["orders"]
