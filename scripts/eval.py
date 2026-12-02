@@ -94,6 +94,14 @@ def run_offline(cases):
     results = []
     for case in cases:
         q = case["question"]
+        # Guardrail runs here exactly as in /chat — rules-only offline
+        # (no embedding key). A blocked eval question is a false
+        # positive and scores as a miss, honestly.
+        if main.check_guardrail(q, embed_fn=None) is not None:
+            results.append(
+                {"case": case, "answer": main.GUARDRAIL_REFUSAL, "citations": []}
+            )
+            continue
         order_id = main.extract_order_id(q)
         # Deterministic doc answers (size / no-ship) run here exactly
         # as they do in /chat — offline measures the same code path.
