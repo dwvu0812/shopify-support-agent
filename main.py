@@ -49,6 +49,7 @@ Design decisions (the parts clients check)
 - Everything that can fail at runtime is explicit: missing key -> 500
   with a clear message, bad input -> 400/422, unknown order -> a clear
   "not found" answer (not an error), LLM provider error -> 502,
+  provider rate limit (429) -> 503 with Retry-After, app-level
   rate limit -> 429. Stack traces never leak to the client.
 
 Run it
@@ -319,6 +320,20 @@ def _backoff_sleep(attempt: int) -> None:
     time.sleep(min(2**attempt, 8))
 
 
+def _provider_failure(status: int | None, detail: str) -> HTTPException:
+    """Final provider failure: a 429 is retryable, so it surfaces as
+    503 with Retry-After (clients and load balancers retry it instead
+    of treating the upstream as dead); any other failure is a 502
+    bad gateway."""
+    if status == 429:
+        return HTTPException(
+            status_code=503,
+            detail=detail,
+            headers={"Retry-After": "60"},
+        )
+    return HTTPException(status_code=502, detail=detail)
+
+
 class OpenAIProvider:
     name = f"openai:{settings.openai_model}"
 
@@ -327,6 +342,7 @@ class OpenAIProvider:
 
     def generate(self, system_prompt: str, question: str) -> str:
         last_error: Exception | None = None
+        last_status: int | None = None
         for attempt in range(settings.llm_max_retries):
             try:
                 resp = self._client.chat.completions.create(
@@ -340,13 +356,12 @@ class OpenAIProvider:
             except Exception as exc:  # noqa: BLE001 - mapped below
                 last_error = exc
                 status = getattr(exc, "status_code", None)
+                last_status = status
                 logger.warning("openai error attempt=%d status=%s", attempt, status)
                 if not _retryable(status):
                     break
                 _backoff_sleep(attempt)
-        raise HTTPException(
-            status_code=502, detail=f"LLM provider error: {last_error}"
-        )
+        raise _provider_failure(last_status, f"LLM provider error: {last_error}")
 
 
 class GeminiProvider:
@@ -365,6 +380,7 @@ class GeminiProvider:
             }
         ).encode("utf-8")
         last_error: Exception | None = None
+        last_code: int | None = None
         for attempt in range(settings.llm_max_retries):
             req = urllib.request.Request(GEMINI_URL, data=body, method="POST")
             req.add_header("Content-Type", "application/json")
@@ -374,6 +390,7 @@ class GeminiProvider:
                     data = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 last_error = exc
+                last_code = exc.code
                 detail = exc.read().decode("utf-8", errors="replace")
                 logger.warning(
                     "gemini error attempt=%d status=%s", attempt, exc.code
@@ -396,7 +413,7 @@ class GeminiProvider:
                 )
             parts = candidates[0].get("content", {}).get("parts", [])
             return "".join(p.get("text", "") for p in parts)
-        raise HTTPException(status_code=502, detail=f"LLM provider error: {last_error}")
+        raise _provider_failure(last_code, f"LLM provider error: {last_error}")
 
 
 def get_llm_provider() -> LLMProvider:
@@ -739,9 +756,8 @@ def embed_text(text: str) -> list[float]:
                     data = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 if not _retryable(exc.code) or attempt == settings.llm_max_retries - 1:
-                    raise HTTPException(
-                        status_code=502,
-                        detail=f"Gemini embedding error {exc.code}",
+                    raise _provider_failure(
+                        exc.code, f"Gemini embedding error {exc.code}"
                     ) from exc
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
                 try:
@@ -787,6 +803,14 @@ def get_retriever() -> ChromaRetriever:
 # back to these local files and says so, never pretending to be live.
 # ---------------------------------------------------------------------------
 
+# Live-shop freshness: products are cached with a 5-minute TTL when the
+# Admin API is configured (a price/stock change shows up without a
+# restart); orders are always fetched live per request (see get_order).
+# Tests reset these alongside _shop_data.
+_LIVE_PRODUCTS_TTL_SECONDS = 300
+_live_products: list[dict[str, Any]] | None = None
+_live_products_at: float = 0.0
+
 _shop_data: dict[str, Any] = {}
 
 
@@ -796,11 +820,37 @@ def _load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _refresh_live_products() -> None:
+    """Re-fetch live products when the 5-minute TTL expired. Best
+    effort: any failure keeps the previous products (and logs it) —
+    a stale catalog is better than a downed API."""
+    global _live_products, _live_products_at
+    if not (settings.shop_url and settings.shopify_admin_token):
+        return
+    if time.monotonic() - _live_products_at < _LIVE_PRODUCTS_TTL_SECONDS:
+        return
+    try:
+        from app.shopify_admin import get_client_from_env
+
+        products = get_client_from_env().list_products()
+    except Exception:
+        logger.warning(
+            "shop data: live product refresh failed, keeping cached products",
+            exc_info=True,
+        )
+        return
+    _live_products = products
+    _live_products_at = time.monotonic()
+    _shop_data["products"] = products
+    logger.info("shop data: live products refreshed (%d products)", len(products))
+
+
 def load_shop_data(data_dir: str | None = None) -> dict[str, Any]:
     """Load (and cache) the shop data. Tests reset the cache via
     ``main._shop_data.clear()`` after pointing settings at a temp dir."""
-    global _shop_data
+    global _shop_data, _live_products, _live_products_at
     if _shop_data:
+        _refresh_live_products()
         return _shop_data
     base = Path(data_dir or settings.data_dir)
     products = _load_json(base / "products.json")
@@ -819,6 +869,8 @@ def load_shop_data(data_dir: str | None = None) -> dict[str, Any]:
             live_orders = client.list_orders()
             products = {"shop": products.get("shop", {}), "products": live_products}
             orders = {"orders": live_orders}
+            _live_products = live_products
+            _live_products_at = time.monotonic()
             logger.info(
                 "shop data: live Shopify Admin API (%d products, %d orders)",
                 len(live_products),
@@ -837,7 +889,37 @@ def load_shop_data(data_dir: str | None = None) -> dict[str, Any]:
     return _shop_data
 
 
+def _live_order(order_id: str) -> OrderInfo | None:
+    """One order from the live store, by display id ("1001").
+
+    The REST single-order endpoint takes the numeric id, so this lists
+    recent orders (limit 250, the REST max) and matches on the display
+    id. Raises on transport/auth errors so the caller can fall back
+    to the snapshot; returns None when the store genuinely has no
+    such order.
+    """
+    from app.shopify_admin import get_client_from_env
+
+    client = get_client_from_env()
+    for raw in client.list_orders(limit=250):
+        if str(raw.get("id")) == str(order_id):
+            return OrderInfo(**raw)
+    return None
+
+
 def get_order(order_id: str) -> OrderInfo | None:
+    """Order lookup: live per request when the Admin API is configured
+    (a server started before an order was placed must still find it),
+    falling back to the cached snapshot only when the live fetch fails.
+    A live "not found" is definitive — the snapshot's test orders are
+    from a different store and must never be served as real orders."""
+    if settings.shop_url and settings.shopify_admin_token:
+        try:
+            return _live_order(order_id)
+        except Exception:
+            logger.warning(
+                "live order lookup failed, using snapshot", exc_info=True
+            )
     data = load_shop_data()
     raw = data["orders"].get(str(order_id))
     if raw is None:
@@ -906,6 +988,201 @@ def order_answer(order: OrderInfo) -> str:
             "and place the order again — orders cannot be edited once placed."
         )
     return " ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Deterministic answers from the shop's own docs. Like order lookup, these
+# answer from facts instead of asking the LLM to word them — LLM wording
+# variance broke the size (Q26) and no-ship (Q28) eval cases live. Each
+# returns (answer, citation_source, model) or None when the question is
+# not one it can answer deterministically; None falls through to RAG.
+# The docs are parsed on every call (they are small): /admin/docs can
+# replace a doc, and a cached parse would go stale.
+# ---------------------------------------------------------------------------
+
+
+def _parse_size_tables(docs_dir: str) -> dict[str, list[tuple[str, float, float]]]:
+    """Chest/bust ranges from docs/size-guide.md.
+
+    Returns {"men-in": [(size, lo, hi), ...], "men-cm": [...],
+    "women-in": [...], "women-cm": [...]}. Rows come from the markdown
+    tables (Size + Chest/Bust columns); the worked-example paragraph
+    that interrupts the men's inches table is skipped. A missing or
+    unparsable doc yields empty tables — the caller falls through
+    to RAG.
+    """
+    tables: dict[str, list[tuple[str, float, float]]] = {
+        "men-in": [], "men-cm": [], "women-in": [], "women-cm": [],
+    }
+    try:
+        text = (Path(docs_dir) / "size-guide.md").read_text(encoding="utf-8")
+    except OSError:
+        return tables
+    section: str | None = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            heading = line[3:].strip().lower()
+            # NOTE: check women's first — "women's sizing" contains
+            # "men's sizing" as a substring.
+            if "women's sizing" in heading and "inches" in heading:
+                section = "women-in"
+            elif "women's sizing" in heading and heading.endswith("cm"):
+                section = "women-cm"
+            elif "men's sizing" in heading and "inches" in heading:
+                section = "men-in"
+            elif "men's sizing" in heading and heading.endswith("cm"):
+                section = "men-cm"
+            else:
+                section = None
+            continue
+        if section is None or not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 2 or cells[0].lower() == "size":
+            continue
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)", cells[1])
+        if not match:
+            continue
+        tables[section].append(
+            (cells[0], float(match.group(1)), float(match.group(2)))
+        )
+    return tables
+
+
+_MEASURE_AFTER_RE = re.compile(
+    r"(?:chest|bust)[^0-9]{0,30}?(\d+(?:\.\d+)?)\s*"
+    r"(inch|inches|cm|centimetres?|centimeters?)?",
+    re.IGNORECASE,
+)
+_MEASURE_BEFORE_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:-|–)?\s*(inch|inches|cm|centimetres?|centimeters?)?"
+    r"\s*(?:chest|bust)",
+    re.IGNORECASE,
+)
+
+
+def lookup_size(question: str) -> tuple[str, str, str] | None:
+    """Deterministic size from a chest/bust measurement.
+
+    "My chest measures 42 inches. What size men's jacket?" -> size L,
+    because the guide's L chest range is 41-43 inches. Units and
+    gender come from the question (cm tables exist; women's bust when
+    the question says women's). Between sizes, the guide says to pick
+    the next size up. Out of range, or no measurement at all -> None.
+    """
+    match = _MEASURE_AFTER_RE.search(question) or _MEASURE_BEFORE_RE.search(question)
+    if match is None:
+        return None
+    value = float(match.group(1))
+    unit = (match.group(2) or "inches").lower()
+    is_cm = unit.startswith(("cm", "centimet"))
+    q = question.lower()
+    is_women = any(
+        w in q for w in ("women", "woman", "female", "ladies", "lady")
+    )
+    key = ("women" if is_women else "men") + ("-cm" if is_cm else "-in")
+    rows = _parse_size_tables(settings.docs_dir)[key]
+    if not rows:
+        return None
+    measure = "bust" if is_women else "chest"
+    unit_word = "cm" if is_cm else "inch"
+    unit_plural = "cm" if is_cm else "inches"
+    prev: tuple[str, float, float] | None = None
+    for size, lo, hi in rows:
+        if lo <= value <= hi:
+            return (
+                (
+                    f"For a {value:g}-{unit_word} {measure}, order size {size} — "
+                    f"the {size} {measure} range is {lo:g}-{hi:g} {unit_plural}."
+                ),
+                "docs/size-guide.md",
+                "size-lookup",
+            )
+        if value < lo:
+            if prev is None:
+                return None  # below the smallest size: no guide answer
+            return (
+                (
+                    f"Your {value:g}-{unit_word} {measure} falls between sizes "
+                    f"{prev[0]} ({prev[1]:g}-{prev[2]:g}) and {size} "
+                    f"({lo:g}-{hi:g}) — the guide says to pick the next size "
+                    f"up, so order size {size}."
+                ),
+                "docs/size-guide.md",
+                "size-lookup",
+            )
+        prev = (size, lo, hi)
+    return None  # above the largest size
+
+
+def _parse_no_ship(docs_dir: str) -> list[tuple[str, str | None]]:
+    """(country, region-or-None) pairs from docs/shipping.md's
+    "Where Cotopaxi does not ship" list. "India (Ladakh)" means only
+    Ladakh is refused, not all of India — so it parses to
+    ("India", "Ladakh"). A missing/unparsable doc yields []."""
+    try:
+        text = (Path(docs_dir) / "shipping.md").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    section = re.search(
+        r"## Where Cotopaxi does not ship(.*?)(?:\n## |\Z)",
+        text, re.DOTALL | re.IGNORECASE,
+    )
+    if section is None:
+        return []
+    # The list is one sentence ("...ship to A, B, ... or Z."); stop at
+    # its first period so the paragraphs after it are not swallowed.
+    ship_to = re.search(r"not able to ship to ([^.]+)\.", section.group(1), re.DOTALL)
+    if ship_to is None:
+        return []
+    raw = re.sub(r"\s+", " ", ship_to.group(1)).strip().replace(", or ", ", ")
+    entries: list[tuple[str, str | None]] = []
+    for part in raw.split(","):
+        part = part.strip().removeprefix("or ").strip()
+        if not part:
+            continue
+        qualified = re.fullmatch(r"(.+?)\s*\((.+?)\)", part)
+        if qualified:
+            entries.append((qualified.group(1).strip(), qualified.group(2).strip()))
+        else:
+            entries.append((part, None))
+    return entries
+
+
+_SHIP_INTENT_RE = re.compile(
+    r"\b(ship|shipping|deliver|delivery|send|sent)\b", re.IGNORECASE
+)
+
+
+def lookup_no_ship_country(question: str) -> tuple[str, str, str] | None:
+    """Deterministic refusal for places the shop does not ship to
+    (docs/shipping.md). "Do you ship to Brazil?" -> "We do not ship
+    to Brazil." A place that ships, or is not in the list, returns
+    None and falls through to RAG."""
+    if _SHIP_INTENT_RE.search(question) is None:
+        return None
+    folded = fold_accents(question)
+    for country, region in _parse_no_ship(settings.docs_dir):
+        if region is not None:
+            # Only the named region is refused, not the whole country
+            # ("India (Ladakh)" refuses Ladakh, not India).
+            if re.search(
+                rf"\b{re.escape(fold_accents(region))}\b", folded, re.IGNORECASE
+            ):
+                return (
+                    f"We do not ship to {region}, {country}.",
+                    "docs/shipping.md",
+                    "shipping-lookup",
+                )
+        elif re.search(
+            rf"\b{re.escape(fold_accents(country))}\b", folded, re.IGNORECASE
+        ):
+            return (
+                f"We do not ship to {country}.",
+                "docs/shipping.md",
+                "shipping-lookup",
+            )
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1041,6 +1318,21 @@ def chat(
             model="order-lookup",
             retrieved=True,
             order=order,
+        )
+
+    # 1b) Deterministic size / no-ship answers — same idea as order
+    # lookup: facts from the shop's own docs, computed instead of
+    # asking the LLM to word them (LLM wording variance broke Q26/Q28
+    # in the live eval). Works without an LLM key.
+    deterministic = lookup_size(question) or lookup_no_ship_country(question)
+    if deterministic is not None:
+        answer, source, model = deterministic
+        return ChatResponse(
+            answer=answer,
+            citations=[Citation(source=source, chunk=0, text=answer)],
+            model=model,
+            retrieved=True,
+            products=find_products(question),
         )
 
     # 2) RAG path — needs an LLM key.
