@@ -22,3 +22,29 @@ jobs:
         run: pytest -q
       - name: Run eval (offline, no API key needed)
         run: python scripts/eval.py
+    docker:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+        - name: Build image
+          run: docker build -t shopify-support-agent:ci .
+        - name: Image size
+          run: |
+            docker image inspect shopify-support-agent:ci --format '{{.Size}}' \
+              | awk '{printf "image size: %.1f MB\n", $1/1000000}'
+        - name: Run container
+          run: docker run -d --name agent -p 8000:8000 shopify-support-agent:ci
+        - name: Wait for /health
+          run: |
+            for i in $(seq 1 30); do
+              if curl -fs http://127.0.0.1:8000/health; then echo; exit 0; fi
+              sleep 2
+            done
+            echo "container did not become healthy"
+            docker logs agent
+            exit 1
+        - name: Smoke check order lookup (no API key needed)
+          run: curl -fs http://127.0.0.1:8000/orders/1002
+        - name: Container logs on failure
+          if: failure()
+          run: docker logs agent || true
