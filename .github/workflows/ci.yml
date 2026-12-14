@@ -22,7 +22,7 @@ jobs:
         run: pytest -q
       - name: Run eval (offline, no API key needed)
         run: python scripts/eval.py
-    docker:
+  docker:
       runs-on: ubuntu-latest
       steps:
         - uses: actions/checkout@v4
