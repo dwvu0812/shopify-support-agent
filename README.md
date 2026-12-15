@@ -69,7 +69,7 @@ The embeddable chat widget lives in `widget/` (Next.js). Deploy it
 |---|---|
 | `GET /health` | Liveness, always cheap, no dependency checked. |
 | `GET /ready` | Readiness: is an LLM configured, is retrieval available? |
-| `POST /chat {"question": "..."}` | Answers in English. Returns `answer`, `citations`, `model`, `retrieved`, plus `order` (when the question is about an order) and `products` (product cards when the answer cites a product). |
+| `POST /chat {"question": "..."}` | Answers in English. Returns `answer`, `citations`, `model`, `retrieved`, `refused` (true when the agent declined — guardrail block, below-threshold retrieval, or no coverage; refusals carry no citations/products), plus `order` (when the question is about an order) and `products` (product cards when the answer cites a product). |
 | `GET /orders/{order_id}` | One order by id: status, items, total, tracking, delivery dates. 404 when unknown. |
 | `GET /products` | The catalog: name, price, availability (`in_stock`), variants. |
 | `POST /admin/docs` | Upload or replace a knowledge-base doc (`{"filename": "shipping.md", "content": "..."}`) and re-index it. Requires the `X-Admin-Token` header when `ADMIN_TOKEN` is set. |
@@ -407,7 +407,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   `Retry-After`), CORS allow-list via env, generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (101 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (102 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total

@@ -302,11 +302,23 @@ class ChatRequest(BaseModel):
         return value.strip()
 
 
+# The exact sentence the system prompt requires when the documents do
+# not cover the question. /chat compares the LLM's reply against it to
+# set ChatResponse.refused, so clients never parse answer text.
+UNKNOWN_ANSWER = "I don't know — the shop documents don't cover that."
+
+
 class ChatResponse(BaseModel):
     answer: str
     citations: list[Citation] = []
     model: str
     retrieved: bool = False
+    # True when the agent declined instead of answering: guardrail
+    # block, below-threshold retrieval, or the LLM's exact
+    # UNKNOWN_ANSWER. A refusal always carries no citations/products.
+    # Answers like "order not found" or "we don't ship there" are
+    # real answers, not refusals, so they keep refused=False.
+    refused: bool = False
     order: OrderInfo | None = None
     products: list[ProductCard] = []
 
@@ -1562,6 +1574,7 @@ def chat(
             citations=[],
             model="guardrail",
             retrieved=False,
+            refused=True,
             products=[],
         )
 
@@ -1643,10 +1656,11 @@ def chat(
             result.best_bm25_score,
         )
         return ChatResponse(
-            answer="I don't know — the shop documents don't cover that.",
+            answer=UNKNOWN_ANSWER,
             citations=[],
             model=primary_name,
             retrieved=False,
+            refused=True,
             products=[],
         )
     catalog_block = ""
@@ -1704,6 +1718,20 @@ def chat(
         providers, system_prompt, question
     )
     logger.info("llm answered provider=%s", answered_by)
+    # The LLM backstop refusal: it passed the relevance threshold but
+    # the chunks still do not cover the question. Report it
+    # structurally and drop the citations/products — citing documents
+    # for an answer the agent just said it does not have would mislead
+    # clients into treating the refusal as grounded.
+    if answer.strip() == UNKNOWN_ANSWER:
+        return ChatResponse(
+            answer=UNKNOWN_ANSWER,
+            citations=[],
+            model=answered_by,
+            retrieved=False,
+            refused=True,
+            products=[],
+        )
     search_text = question + "\n" + "\n".join(c.text for c in chunks)
     return ChatResponse(
         answer=answer,

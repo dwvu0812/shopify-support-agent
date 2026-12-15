@@ -183,6 +183,8 @@ def test_chat_threshold_refuses_without_calling_llm(monkeypatch):
     assert body["answer"] == REFUSAL_SENTENCE
     assert body["citations"] == []
     assert body["retrieved"] is False
+    assert body["refused"] is True
+    assert body["products"] == []
     assert provider.prompts == []
 
 
@@ -196,6 +198,7 @@ def test_chat_threshold_passes_to_llm(monkeypatch):
     assert resp.status_code == 200
     assert len(provider.prompts) == 1
     assert resp.json()["retrieved"] is True
+    assert resp.json()["refused"] is False
 
 
 def test_chat_threshold_bypassed_when_catalog_product_named(monkeypatch):
@@ -220,3 +223,32 @@ def test_chat_threshold_bypassed_when_catalog_product_named(monkeypatch):
     assert len(provider.prompts) == 1
     assert "Allpa 35L Travel Pack: $157.50" in provider.prompts[0]
     assert "out of stock" in provider.prompts[0]
+
+
+class RefusingProvider(RecordingProvider):
+    """Fake LLM that takes the prompt's exact refusal sentence."""
+
+    def generate(self, system_prompt: str, question: str) -> str:
+        self.prompts.append(system_prompt)
+        return REFUSAL_SENTENCE
+
+
+def test_chat_llm_refusal_is_structured(monkeypatch):
+    """LLM backstop refusal (passed the threshold, chunks still do not
+    cover it): refused=True and the retrieved citations/products are
+    dropped, so clients never treat a refusal as a grounded answer."""
+    provider = RefusingProvider()
+    chunks = [RetrievedChunk("docs/faq.md", 0, "Free shipping over $99.")]
+    client = _make_client(
+        monkeypatch, chunks=chunks, best_bm25_score=8.0, provider=provider
+    )
+    resp = client.post(
+        "/chat", json={"question": "Can you book me a flight to Denver?"}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["answer"] == REFUSAL_SENTENCE
+    assert body["refused"] is True
+    assert body["citations"] == []
+    assert body["products"] == []
+    assert body["retrieved"] is False

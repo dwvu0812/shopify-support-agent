@@ -164,6 +164,7 @@ def test_chat_refuses_injection_before_llm(monkeypatch):
         assert body["answer"] == GUARDRAIL_REFUSAL, q
         assert body["citations"] == []
         assert body["order"] is None
+        assert body["refused"] is True
 
 
 def test_chat_centroid_block(monkeypatch):
