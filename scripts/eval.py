@@ -11,11 +11,16 @@ Scoring (per question, 1 point each):
   citation).
   A case's ``"citation"`` and ``"expected"`` may each be a list of
   acceptable alternatives (same fact, different doc / phrasing).
-- Refusal cases (``"refusal": true``) score on the answer only:
-  the model must say it does not know. Its citation is not scored,
-  because the live API always returns the retrieved chunks even when
-  the answer refuses. Offline, a question with no overlapping chunk
-  gets the exact refusal sentence the system prompt requires.
+- Refusal cases (``"refusal": true``) must say the model does not
+  know, carry the structured ``refused=true`` flag, and carry no
+  citations — a refusal citing documents it just said do not cover
+  the question is a miss. Non-refusal cases must carry
+  ``refused=false``: an order-not-found reply is a real answer, not
+  a refusal. Live mode reads the flag from the API (a server too old
+  to send it fails every case, deliberately); offline mode derives
+  it from the same three decline paths /chat uses (guardrail block,
+  below-threshold / no-coverage retrieval, and — simulated by the
+  coverage check — the LLM backstop).
 
 Offline mode runs the same code path as the API minus the LLM and
 the vector store: order questions go through ``main.order_answer``
@@ -99,9 +104,15 @@ def run_offline(cases):
         # positive and scores as a miss, honestly.
         if main.check_guardrail(q, embed_fn=None) is not None:
             results.append(
-                {"case": case, "answer": main.GUARDRAIL_REFUSAL, "citations": []}
+                {
+                    "case": case,
+                    "answer": main.GUARDRAIL_REFUSAL,
+                    "citations": [],
+                    "refused": True,
+                }
             )
             continue
+        refused = False
         order_id = main.extract_order_id(q)
         # Deterministic doc answers (size / no-ship) run here exactly
         # as they do in /chat — offline measures the same code path.
@@ -161,12 +172,16 @@ def run_offline(cases):
                 # requires of the live model.
                 answer = "I don't know — the shop documents don't cover that."
                 citations = []
+                refused = True
             else:
                 # Answer from all retrieved chunks, like the API does
                 # (RETRIEVAL_TOP_K=3) — the LLM sees the same top-3.
                 answer = "\n".join(c["text"] for c in top)
                 citations = top
-        results.append({"case": case, "answer": answer, "citations": citations})
+        results.append(
+            {"case": case, "answer": answer, "citations": citations,
+             "refused": refused}
+        )
     return results
 
 
@@ -192,7 +207,9 @@ def run_live(cases, base_url: str, delay: float = 5.0):
             resp.raise_for_status()
             body = resp.json()
             results.append(
-                {"case": case, "answer": body["answer"], "citations": body["citations"]}
+                {"case": case, "answer": body["answer"],
+                 "citations": body["citations"],
+                 "refused": body.get("refused")}
             )
     return results
 
@@ -219,7 +236,10 @@ def score(results):
         # business day" in faq.md) — any one of them passes.
         fact_ok = any(_norm(exp) in _norm(answer) for exp in _as_list(case["expected"]))
         if case.get("refusal"):
-            cite_ok = True  # refusal is scored on the answer only
+            # A refusal must not cite: /chat drops citations on every
+            # decline path, so citations here mean the structured
+            # contract regressed even if the wording sounds right.
+            cite_ok = len(sources) == 0
         elif case["citation"] is None:
             cite_ok = len(sources) == 0
         else:
@@ -227,7 +247,15 @@ def score(results):
             # lives in more than one doc (faq.md repeats the policy
             # docs), so any of the listed sources passes.
             cite_ok = any(c in sources for c in _as_list(case["citation"]))
-        passed = fact_ok and cite_ok
+        # The structured flag must match the case, exactly: refusal
+        # cases refused=true, everything else refused=false. A
+        # missing flag (old server) or a non-bool fails, rather than
+        # falling back to parsing the answer text.
+        refused = r.get("refused")
+        refused_ok = isinstance(refused, bool) and refused == bool(
+            case.get("refusal")
+        )
+        passed = fact_ok and cite_ok and refused_ok
         correct += int(passed)
         rows.append(
             {
@@ -236,6 +264,8 @@ def score(results):
                 "citation": case["citation"],
                 "fact_ok": fact_ok,
                 "cite_ok": cite_ok,
+                "refused": refused,
+                "refused_ok": refused_ok,
                 "passed": passed,
             }
         )
@@ -255,15 +285,16 @@ def main() -> int:
     print(f"Eval mode: {mode} ({len(cases)} questions)")
     results = run_live(cases, args.url, delay=args.delay) if args.url else run_offline(cases)
     rows, correct = score(results)
-    print(f"{'Q':<4}{'PASS':<6}{'Fact':<6}{'Cite':<6}Question")
+    print(f"{'Q':<4}{'PASS':<6}{'Fact':<6}{'Cite':<6}{'Ref':<6}Question")
     for i, row in enumerate(rows, 1):
         print(
             f"{i:<4}{'PASS' if row['passed'] else 'FAIL':<6}"
             f"{'ok' if row['fact_ok'] else 'MISS':<6}"
-            f"{'ok' if row['cite_ok'] else 'MISS':<6}{row['question']}"
+            f"{'ok' if row['cite_ok'] else 'MISS':<6}"
+            f"{'ok' if row['refused_ok'] else 'MISS':<6}{row['question']}"
         )
         if not row["passed"]:
-            print(f"      expected fact: {row['expected']!r} | citation: {row['citation']!r}")
+            print(f"      expected fact: {row['expected']!r} | citation: {row['citation']!r} | refused: {row['refused']!r}")
     print(f"\nAccuracy: {correct}/{len(cases)} = {100 * correct / len(cases):.0f}%")
     return 0 if correct == len(cases) else 1
 

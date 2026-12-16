@@ -229,9 +229,15 @@ and `data/real-source/` for the raw fetches as evidence.
 ## Eval results
 
 `scripts/eval.py` asks 34 realistic customer questions and scores each
-one: the expected fact must appear in the answer AND the expected
-citation must be present. Run it offline (no key, no server) or against
-a live API with `--url http://localhost:8000`.
+one: the expected fact must appear in the answer, the expected
+citation must be present, and the structured `refused` flag must match
+the case (refusal cases `refused=true` with no citations, everything
+else `refused=false`). Run it offline (no key, no server) or against
+a live API with `--url http://localhost:8000`. The table below is the
+2026-12-02 run, which predates the `refused` check in the scorer.
+Offline was re-measured under the stricter scorer on 2026-12-16:
+still **34/34** (and CI re-runs it on every push). The live run is not
+yet re-measured under the stricter scorer.
 
 | Run (2026-12-02, `gemini-3.5-flash-lite`) | Result |
 |---|---|
@@ -306,9 +312,13 @@ may list several acceptable citations, because the same fact legitimately
 lives in more than one doc (faq.md repeats the policy docs); a case may
 list several equally-true expected phrasings (e.g. "1st business day" in
 shipping.md vs "1 business day" in faq.md, or "avoids the $6 shipping
-fee" vs "avoid the $6 shipping fee"). The three refusal cases score on
-the answer only — the model must say it does not know — because the live
-API always returns the retrieved chunks even when the answer refuses.
+fee" vs "avoid the $6 shipping fee"). The three refusal cases must say
+the model does not know, carry `refused=true`, and carry no citations —
+since the structured flag landed, /chat drops citations on every
+decline path, so the scorer checks the contract instead of trusting
+the wording (offline it derives the flag from the same decline paths;
+a live server too old to send the flag fails rather than falling back
+to text parsing).
 
 Earlier live runs (20-question set, before the 30-product expansion)
 scored 17/20, then 19/20 twice with a different single question flipping
@@ -407,7 +417,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   `Retry-After`), CORS allow-list via env, generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (102 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (109 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -471,6 +481,7 @@ REAL-DATA.md       # how the real data was fetched + dev-store setup guide
 scripts/eval.py    # 34-question eval (offline or live)
 scripts/eval_cases.json
 tests/test_api.py  # API tests, no key needed
+tests/test_eval_scorer.py  # eval scorer: refused flag + citation contract
 tests/test_hybrid_retrieval.py  # BM25 ranking, RRF fusion, relevance threshold
 tests/test_ingest.py  # chunking + catalog-shape tests
 tests/test_shopify_admin.py  # Admin API client tests (MockTransport)
