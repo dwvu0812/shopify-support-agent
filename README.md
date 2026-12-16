@@ -69,7 +69,7 @@ The embeddable chat widget lives in `widget/` (Next.js). Deploy it
 |---|---|
 | `GET /health` | Liveness, always cheap, no dependency checked. |
 | `GET /ready` | Readiness: is an LLM configured, is retrieval available? |
-| `POST /chat {"question": "...", "history": [...]}` | Answers in English. Returns `answer`, `citations`, `model`, `retrieved`, `refused` (true when the agent declined — guardrail block, below-threshold retrieval, or no coverage; refusals carry no citations/products), plus `order` (when the question is about an order) and `products` (product cards when the answer cites a product). Optional `history` (≤10 `{"role": "user"\|"assistant", "content": "..."}` turns) makes follow-ups work: "What sizes does it come in?" resolves "it" from the prior user turn for retrieval, catalog matching and the prompt. History is client-supplied and untrusted — prior user turns pass the same guardrail, and the prompt labels history as context only, never a source of shop facts. |
+| `POST /chat {"question": "...", "history": [...]}` | Answers in English. Returns `answer`, `citations`, `model`, `retrieved`, `refused` (true when the agent declined — guardrail block, below-threshold retrieval, or no coverage; refusals carry no citations/products), plus `handoff` (escalation packet `{reason, summary, conversation}` when a human should take over — customer asked for a person, low-confidence refusal, or order not found; never on guardrail blocks), `order` (when the question is about an order) and `products` (product cards when the answer cites a product). Optional `history` (≤10 `{"role": "user"\|"assistant", "content": "..."}` turns) makes follow-ups work: "What sizes does it come in?" resolves "it" from the prior user turn for retrieval, catalog matching and the prompt. History is client-supplied and untrusted — prior user turns pass the same guardrail, and the prompt labels history as context only, never a source of shop facts. |
 | `GET /orders/{order_id}` | One order by id: status, items, total, tracking, delivery dates. 404 when unknown. |
 | `GET /products` | The catalog: name, price, availability (`in_stock`), variants. |
 | `POST /admin/docs` | Upload or replace a knowledge-base doc (`{"filename": "shipping.md", "content": "..."}`) and re-index it. Requires the `X-Admin-Token` header when `ADMIN_TOKEN` is set. |
@@ -417,7 +417,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   `Retry-After`), CORS allow-list via env, generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (114 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (119 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -498,9 +498,7 @@ Dockerfile / docker-compose.yml
    (`SHOP_URL` + `SHOPIFY_ADMIN_TOKEN`, see `REAL-DATA.md`) and
    syncing docs from the shop's own policy pages.
 2. Multi-shop: one deployment serving many stores, keyed by shop domain.
-3. Human handoff: escalate to a real agent when confidence is low, with
-   the conversation attached.
-4. Reranking + evals with a real LLM judge. (Hybrid search BM25 +
+3. Reranking + evals with a real LLM judge. (Hybrid search BM25 +
    vector with a relevance threshold landed 02/12 — see "RAG flow"
    and "Eval results" above; the remaining piece is a reranker and an
    LLM judge for the eval scorer.)

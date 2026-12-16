@@ -335,6 +335,23 @@ class ChatRequest(BaseModel):
 UNKNOWN_ANSWER = "I don't know — the shop documents don't cover that."
 
 
+class HandoffInfo(BaseModel):
+    """Escalation packet for a human support agent.
+
+    Present when the bot should stop and a person should take over:
+    the customer asked for a human, retrieval/LLM confidence was too
+    low to answer (the refusal paths), or an order number could not
+    be found. ``conversation`` attaches the client-supplied history
+    plus the current question so the human does not start cold; it
+    is context for the human, never a source of shop facts. A
+    guardrail block never hands off — an attack is not a ticket.
+    """
+
+    reason: Literal["customer_requested", "low_confidence", "order_not_found"]
+    summary: str
+    conversation: list[ChatMessage] = []
+
+
 class ChatResponse(BaseModel):
     answer: str
     citations: list[Citation] = []
@@ -346,6 +363,9 @@ class ChatResponse(BaseModel):
     # Answers like "order not found" or "we don't ship there" are
     # real answers, not refusals, so they keep refused=False.
     refused: bool = False
+    # Set when a human should take over (see HandoffInfo); None on
+    # normal answers and on guardrail blocks.
+    handoff: HandoffInfo | None = None
     order: OrderInfo | None = None
     products: list[ProductCard] = []
 
@@ -1578,6 +1598,39 @@ def list_products():
     return [ProductCard(**{k: p[k] for k in ("id", "name", "price", "in_stock", "variants")}) for p in load_shop_data()["products"]]
 
 
+# Explicit "get me a person" requests. Deterministic on purpose:
+# a customer asking for a human should never depend on retrieval
+# scores or an LLM deciding to comply.
+_HUMAN_REQUEST_RE = re.compile(
+    r"\b(talk|speak|chat|connect|transfer|escalate)\b[^.?!]{0,40}"
+    r"\b(human|person|agent|representative|someone real)\b"
+    r"|\b(real|actual) (human|person)\b"
+    r"|\bhuman (agent|support)\b",
+    re.IGNORECASE,
+)
+
+
+def build_handoff(reason: str, payload: ChatRequest) -> HandoffInfo:
+    """Deterministic escalation packet: why, a one-line summary a
+    human can scan, and the conversation attached (history + the
+    current question as the last user turn)."""
+    prior_user = [m.content for m in payload.history if m.role == "user"]
+    summary = f"Customer asked: {payload.question}"
+    if prior_user:
+        summary += (
+            f" (after {len(payload.history)} prior turns; "
+            f"previous question: {prior_user[-1]})"
+        )
+    return HandoffInfo(
+        reason=reason,
+        summary=summary,
+        conversation=[
+            *payload.history,
+            ChatMessage(role="user", content=payload.question),
+        ],
+    )
+
+
 @app.post("/chat", response_model=ChatResponse)
 def chat(
     payload: ChatRequest,
@@ -1611,6 +1664,24 @@ def chat(
             products=[],
         )
 
+    # 0b) Explicit human request — hand off immediately, with the
+    #     conversation attached. Not a refusal: the customer gets a
+    #     clear next step instead of a bot answer they rejected.
+    if _HUMAN_REQUEST_RE.search(question):
+        return ChatResponse(
+            answer=(
+                "Of course — I'm connecting you with a human support "
+                "agent and passing along this conversation so you "
+                "don't have to repeat yourself."
+            ),
+            citations=[],
+            model="handoff",
+            retrieved=False,
+            refused=False,
+            handoff=build_handoff("customer_requested", payload),
+            products=[],
+        )
+
     # 1) Order lookup first — deterministic, no LLM involved, works
     #    even when no API key is configured.
     order_id = extract_order_id(question)
@@ -1626,6 +1697,7 @@ def chat(
                 citations=[],
                 model="order-lookup",
                 retrieved=False,
+                handoff=build_handoff("order_not_found", payload),
                 order=None,
             )
         return ChatResponse(
@@ -1707,6 +1779,7 @@ def chat(
             model=primary_name,
             retrieved=False,
             refused=True,
+            handoff=build_handoff("low_confidence", payload),
             products=[],
         )
     catalog_block = ""
@@ -1791,6 +1864,7 @@ def chat(
             model=answered_by,
             retrieved=False,
             refused=True,
+            handoff=build_handoff("low_confidence", payload),
             products=[],
         )
     search_text = context_question + "\n" + "\n".join(c.text for c in chunks)
