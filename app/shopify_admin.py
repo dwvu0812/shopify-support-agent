@@ -59,12 +59,16 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
 import re
 from pathlib import Path
 from typing import Any, Self
+from urllib.parse import parse_qs, urlparse
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 API_VERSION = "2025-10"
 NOT_CONFIGURED_MSG = (
@@ -240,6 +244,18 @@ def normalize_order(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _next_page_info(link_header: str | None) -> str | None:
+    """Extract the ``page_info`` cursor of ``rel="next"`` from a Link header."""
+    if not link_header:
+        return None
+    for part in link_header.split(","):
+        match = re.match(r'\s*<([^>]+)>\s*;\s*rel="next"', part)
+        if match:
+            values = parse_qs(urlparse(match.group(1)).query).get("page_info")
+            return values[0] if values else None
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Client
 # ---------------------------------------------------------------------------
@@ -294,6 +310,23 @@ class ShopifyAdminClient:
             raise ShopifyAPIError(resp.status_code, resp.text[:500])
         return resp.json()
 
+    def _get_page(
+        self, path: str, params: dict[str, Any] | None = None
+    ) -> tuple[Any, str | None]:
+        """GET one page; also return the cursor for the next page.
+
+        Shopify REST paginates with cursors: the ``Link`` response header
+        carries ``<...?page_info=CURSOR&limit=N>; rel="next"`` when more
+        pages exist. Returns ``(json, next_page_info)`` with the cursor
+        ``None`` on the last page or when the header is absent/malformed
+        (a malformed header must not crash a lookup — it just ends the
+        scan, same as the pre-pagination behaviour).
+        """
+        resp = self._client.get(path, params=params)
+        if resp.status_code >= 400:
+            raise ShopifyAPIError(resp.status_code, resp.text[:500])
+        return resp.json(), _next_page_info(resp.headers.get("Link"))
+
     def list_products(self, limit: int = 250) -> list[dict[str, Any]]:
         """All products, normalized to the repo's product shape."""
         data = self._get("/products.json", {"limit": limit})
@@ -308,6 +341,62 @@ class ShopifyAdminClient:
             "/orders.json", {"limit": limit, "status": "any"}
         )
         return [normalize_order(o) for o in data.get("orders", [])]
+
+    def list_orders_page(
+        self, limit: int = 250, page_info: str | None = None
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """One page of orders plus the cursor for the next page.
+
+        With a cursor, Shopify accepts only ``limit`` (and ``fields``)
+        alongside ``page_info`` — the ``status`` filter from the first
+        page is encoded in the cursor itself, so it is not resent.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if page_info:
+            params["page_info"] = page_info
+        else:
+            params["status"] = "any"
+        data, next_cursor = self._get_page("/orders.json", params)
+        orders = [normalize_order(o) for o in data.get("orders", [])]
+        return orders, next_cursor
+
+    def find_order_by_display_id(
+        self,
+        display_id: str,
+        *,
+        page_size: int = 250,
+        max_pages: int = 20,
+    ) -> dict[str, Any] | None:
+        """Find one order by display id ("1001"), paging past page one.
+
+        The single-order REST endpoint takes Shopify's numeric id, not
+        the display name customers quote, so lookup scans the order
+        list. One page caps at 250 orders — a busy store's older orders
+        fell off that scan and read as "not found". This follows the
+        ``Link`` cursor until the order is found or pages run out,
+        bounded by ``max_pages`` (default 20 pages = 5,000 orders) so a
+        lookup can never walk an unbounded store history per request.
+        Hitting the cap is logged and returns ``None``: the caller
+        treats that as not-found and hands off to a human rather than
+        guessing.
+        """
+        wanted = str(display_id).lstrip("#")
+        cursor: str | None = None
+        for _ in range(max_pages):
+            orders, cursor = self.list_orders_page(page_size, cursor)
+            for order in orders:
+                if str(order.get("id")) == wanted:
+                    return order
+            if not cursor:
+                return None
+        logger.warning(
+            "order lookup for #%s stopped at the %d-page cap "
+            "(%d orders scanned); treating as not found",
+            wanted,
+            max_pages,
+            max_pages * page_size,
+        )
+        return None
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         """One order by Shopify id; ``None`` when it does not exist."""

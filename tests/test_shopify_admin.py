@@ -313,3 +313,82 @@ def test_normalize_order_total_falls_back_to_line_items():
     out = normalize_order(raw)
     assert out["total"] == pytest.approx(123.75 + 37.50)
     assert out["test_order"] is False  # live orders are never test orders
+
+
+def _paged_orders_client(pages):
+    """Client serving canned order pages keyed by page_info cursor.
+
+    ``pages`` maps cursor (None for page one) -> (orders, next_cursor).
+    Records every request URL so tests can assert what was sent.
+    """
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url)
+        cursor = request.url.params.get("page_info")
+        orders, next_cursor = pages[cursor]
+        headers = {}
+        if next_cursor:
+            headers["Link"] = (
+                f'<https://cotopaxi-dev.myshopify.com/admin/api/2025-10/'
+                f'orders.json?limit=250&page_info={next_cursor}>; '
+                f'rel="next"'
+            )
+        return httpx.Response(200, json={"orders": orders}, headers=headers)
+
+    client = ShopifyAdminClient(
+        SHOP_URL, "shpat_test", transport=httpx.MockTransport(handler)
+    )
+    return client, requests
+
+
+def _rest_order(number):
+    return dict(REST_ORDER, id=555000000 + number, name=f"#{number}")
+
+
+def test_find_order_pages_past_first_250():
+    """An order older than the first page is found via the cursor, and
+    the follow-up request sends page_info + limit only (Shopify rejects
+    other params alongside a cursor)."""
+    client, requests = _paged_orders_client({
+        None: ([_rest_order(2002), _rest_order(2001)], "cursor-2"),
+        "cursor-2": ([_rest_order(1001)], None),
+    })
+    found = client.find_order_by_display_id("1001")
+    assert found is not None and found["id"] == "1001"
+    assert len(requests) == 2
+    assert requests[0].params.get("status") == "any"
+    assert requests[1].params.get("page_info") == "cursor-2"
+    assert "status" not in requests[1].params
+    client.close()
+
+
+def test_find_order_stops_on_first_page_hit():
+    client, requests = _paged_orders_client({
+        None: ([_rest_order(1001)], "cursor-2"),
+        "cursor-2": ([_rest_order(1000)], None),
+    })
+    assert client.find_order_by_display_id("#1001")["id"] == "1001"
+    assert len(requests) == 1  # no extra page fetched after the hit
+    client.close()
+
+
+def test_find_order_not_found_exhausts_pages():
+    client, requests = _paged_orders_client({
+        None: ([_rest_order(2001)], "cursor-2"),
+        "cursor-2": ([_rest_order(1001)], None),
+    })
+    assert client.find_order_by_display_id("9999") is None
+    assert len(requests) == 2
+    client.close()
+
+
+def test_find_order_respects_max_pages_cap():
+    """A store with endless pages must not be walked forever per lookup."""
+    pages = {None: ([_rest_order(3000)], "c1")}
+    for i in range(1, 10):
+        pages[f"c{i}"] = ([_rest_order(3000 - i)], f"c{i + 1}")
+    client, requests = _paged_orders_client(pages)
+    assert client.find_order_by_display_id("1001", max_pages=3) is None
+    assert len(requests) == 3
+    client.close()

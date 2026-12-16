@@ -1211,19 +1211,18 @@ def load_shop_data(data_dir: str | None = None) -> dict[str, Any]:
 def _live_order(order_id: str) -> OrderInfo | None:
     """One order from the live store, by display id ("1001").
 
-    The REST single-order endpoint takes the numeric id, so this lists
-    recent orders (limit 250, the REST max) and matches on the display
-    id. Raises on transport/auth errors so the caller can fall back
-    to the snapshot; returns None when the store genuinely has no
-    such order.
+    The REST single-order endpoint takes the numeric id, so this scans
+    the order list matching on the display id, following Shopify's
+    cursor pagination past the first 250 orders (capped at 20 pages —
+    see ``find_order_by_display_id``). Raises on transport/auth errors
+    so the caller can fall back to the snapshot; returns None when the
+    store genuinely has no such order.
     """
     from app.shopify_admin import get_client_from_env
 
     client = get_client_from_env()
-    for raw in client.list_orders(limit=250):
-        if str(raw.get("id")) == str(order_id):
-            return OrderInfo(**raw)
-    return None
+    raw = client.find_order_by_display_id(str(order_id))
+    return OrderInfo(**raw) if raw is not None else None
 
 
 def get_order(order_id: str) -> OrderInfo | None:

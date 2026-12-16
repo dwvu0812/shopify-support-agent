@@ -498,6 +498,15 @@ class _LiveFakeClient:
             raise RuntimeError("store unreachable")
         return list(self.orders)
 
+    def find_order_by_display_id(self, display_id, **kwargs):
+        self.list_orders_calls += 1
+        if self.fail:
+            raise RuntimeError("store unreachable")
+        for order in self.orders:
+            if str(order.get("id")) == str(display_id).lstrip("#"):
+                return dict(order)
+        return None
+
 
 def _live_creds(monkeypatch):
     monkeypatch.setattr(main.settings, "shop_url", "https://example.myshopify.com")

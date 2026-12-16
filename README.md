@@ -214,6 +214,10 @@ and `data/real-source/` for the raw fetches as evidence.
 - **Freshness when live:** order lookup (`/orders/{id}`, `/chat`
   order questions) fetches the live store on every request, so an
   order placed after the server started is found without a restart.
+  Lookup matches the display id customers quote (`#1001`), so it scans
+  the order list following Shopify's cursor pagination past the first
+  250 orders (capped at 20 pages / 5,000 orders per lookup, logged
+  when the cap is hit) instead of reading older orders as not found.
   Products are cached with a 5-minute TTL and refreshed on the next
   request after it expires; a failed refresh keeps the previous
   catalog. Any live fetch failure falls back to the local snapshot —
@@ -417,7 +421,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   `Retry-After`), CORS allow-list via env, generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (119 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (123 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
