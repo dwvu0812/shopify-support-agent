@@ -87,6 +87,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -95,7 +96,7 @@ from typing import Any, Literal, Protocol
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from openai import OpenAI
 from pydantic import BaseModel, Field, field_validator
 
@@ -335,6 +336,20 @@ class ChatRequest(BaseModel):
 UNKNOWN_ANSWER = "I don't know — the shop documents don't cover that."
 
 
+def _could_be_refusal(partial: str) -> bool:
+    """True while a streamed prefix could still become UNKNOWN_ANSWER.
+
+    /chat/stream must not leak the refusal sentence token by token and
+    then retract it in the done event: tokens are held while the
+    accumulated text is still a prefix of the sentinel, and flushed
+    the moment it diverges.
+    """
+    norm = partial.strip()
+    if not norm:
+        return True
+    return UNKNOWN_ANSWER.startswith(norm)
+
+
 class HandoffInfo(BaseModel):
     """Escalation packet for a human support agent.
 
@@ -480,6 +495,49 @@ class OpenAIProvider:
                 _backoff_sleep(attempt)
         raise _provider_failure(last_status, f"LLM provider error: {last_error}")
 
+    def generate_stream(
+        self, system_prompt: str, question: str
+    ) -> Iterator[str]:
+        # Retries only before the first token: once text has reached
+        # the client, restarting would duplicate it.
+        last_error: Exception | None = None
+        last_status: int | None = None
+        for attempt in range(settings.llm_max_retries):
+            emitted = False
+            try:
+                stream = self._client.chat.completions.create(
+                    model=settings.openai_model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": question},
+                    ],
+                    stream=True,
+                )
+                for chunk in stream:
+                    delta = (
+                        chunk.choices[0].delta.content
+                        if chunk.choices
+                        else None
+                    )
+                    if delta:
+                        emitted = True
+                        yield delta
+                return
+            except Exception as exc:  # noqa: BLE001 - mapped below
+                last_error = exc
+                last_status = getattr(exc, "status_code", None)
+                logger.warning(
+                    "openai stream error attempt=%d status=%s",
+                    attempt,
+                    last_status,
+                )
+                if emitted or not _retryable(last_status):
+                    break
+                _backoff_sleep(attempt)
+        raise _provider_failure(
+            last_status, f"LLM provider error: {last_error}"
+        )
+
 
 class GeminiProvider:
     name = f"gemini:{settings.gemini_model}"
@@ -535,6 +593,74 @@ class GeminiProvider:
             parts = candidates[0].get("content", {}).get("parts", [])
             return "".join(p.get("text", "") for p in parts)
         raise _provider_failure(last_code, f"LLM provider error: {last_error}")
+
+    def generate_stream(
+        self, system_prompt: str, question: str
+    ) -> Iterator[str]:
+        # streamGenerateContent with alt=sse: one "data: {json}" line
+        # per chunk. Retries only before the first token, as above.
+        url = GEMINI_URL.replace(":generateContent", ":streamGenerateContent")
+        url += "?alt=sse"
+        body = json.dumps(
+            {
+                "contents": [
+                    {"parts": [{"text": f"{system_prompt}\n\n{question}"}]}
+                ]
+            }
+        ).encode("utf-8")
+        last_error: Exception | None = None
+        last_code: int | None = None
+        for attempt in range(settings.llm_max_retries):
+            emitted = False
+            req = urllib.request.Request(url, data=body, method="POST")
+            req.add_header("Content-Type", "application/json")
+            req.add_header("x-goog-api-key", settings.gemini_api_key or "")
+            try:
+                with urllib.request.urlopen(
+                    req, timeout=settings.llm_timeout_seconds
+                ) as resp:
+                    for raw in resp:
+                        line = raw.decode(
+                            "utf-8", errors="replace"
+                        ).strip()
+                        if not line.startswith("data:"):
+                            continue
+                        data = json.loads(line[5:].strip())
+                        candidates = data.get("candidates", [])
+                        if not candidates:
+                            continue
+                        parts = candidates[0].get("content", {}).get(
+                            "parts", []
+                        )
+                        text = "".join(p.get("text", "") for p in parts)
+                        if text:
+                            emitted = True
+                            yield text
+                return
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                last_code = exc.code
+                logger.warning(
+                    "gemini stream error attempt=%d status=%s",
+                    attempt,
+                    exc.code,
+                )
+                if emitted or not _retryable(exc.code):
+                    break
+                _backoff_sleep(attempt)
+            except Exception as exc:  # noqa: BLE001 - network error
+                last_error = exc
+                logger.warning(
+                    "gemini stream network error attempt=%d: %s",
+                    attempt,
+                    exc,
+                )
+                if emitted:
+                    break
+                _backoff_sleep(attempt)
+        raise _provider_failure(
+            last_code, f"LLM provider error: {last_error}"
+        )
 
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -602,6 +728,84 @@ class GroqProvider:
                 raise err
             return choices[0].get("message", {}).get("content", "") or ""
         raise _provider_failure(last_code, f"LLM provider error: {last_error}")
+
+
+    def generate_stream(
+        self, system_prompt: str, question: str
+    ) -> Iterator[str]:
+        # OpenAI-compatible SSE: "data: {json}" lines with
+        # choices[0].delta.content, ended by "data: [DONE]".
+        # Retries only before the first token, as above.
+        body = json.dumps(
+            {
+                "model": settings.groq_model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": question},
+                ],
+                "stream": True,
+            }
+        ).encode("utf-8")
+        last_error: Exception | None = None
+        last_code: int | None = None
+        for attempt in range(settings.llm_max_retries):
+            emitted = False
+            req = urllib.request.Request(GROQ_URL, data=body, method="POST")
+            req.add_header("Content-Type", "application/json")
+            req.add_header("Accept", "text/event-stream")
+            req.add_header("User-Agent", GROQ_USER_AGENT)
+            req.add_header(
+                "Authorization", f"Bearer {settings.groq_api_key or ''}"
+            )
+            try:
+                with urllib.request.urlopen(
+                    req, timeout=settings.llm_timeout_seconds
+                ) as resp:
+                    for raw in resp:
+                        line = raw.decode(
+                            "utf-8", errors="replace"
+                        ).strip()
+                        if not line.startswith("data:"):
+                            continue
+                        payload = line[5:].strip()
+                        if payload == "[DONE]":
+                            break
+                        data = json.loads(payload)
+                        choices = data.get("choices", [])
+                        if not choices:
+                            continue
+                        text = (
+                            choices[0].get("delta", {}).get("content")
+                            or ""
+                        )
+                        if text:
+                            emitted = True
+                            yield text
+                return
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                last_code = exc.code
+                logger.warning(
+                    "groq stream error attempt=%d status=%s",
+                    attempt,
+                    exc.code,
+                )
+                if emitted or not _retryable(exc.code):
+                    break
+                _backoff_sleep(attempt)
+            except Exception as exc:  # noqa: BLE001 - network error
+                last_error = exc
+                logger.warning(
+                    "groq stream network error attempt=%d: %s",
+                    attempt,
+                    exc,
+                )
+                if emitted:
+                    break
+                _backoff_sleep(attempt)
+        raise _provider_failure(
+            last_code, f"LLM provider error: {last_error}"
+        )
 
 
 # Default candidate order when LLM_PROVIDER is "auto" (or an
@@ -692,6 +896,61 @@ def generate_with_fallback(
             raise
     # Unreachable: providers is never empty (get_llm_providers
     # raises first), but keep mypy and readers honest.
+    assert last_exc is not None
+    raise last_exc
+
+
+def _provider_tokens(
+    provider: LLMProvider, system_prompt: str, question: str
+) -> Iterator[str]:
+    """Token stream from any provider.
+
+    Providers with generate_stream stream for real; a generate()-only
+    provider (test fakes, future adapters) falls back to word chunks
+    of the full answer, so /chat/stream has one contract either way.
+    """
+    stream = getattr(provider, "generate_stream", None)
+    if callable(stream):
+        yield from stream(system_prompt, question)
+        return
+    answer = provider.generate(system_prompt, question)
+    yield from re.findall(r"\S+\s*", answer)
+
+
+def stream_with_fallback(
+    providers: list[LLMProvider], system_prompt: str, question: str
+) -> Iterator[tuple[str, str]]:
+    """Yield (token, provider_name), falling back like /chat.
+
+    A retryable failure before the first token falls through to the
+    next provider; once a token has been yielded the answer is
+    committed to that provider, so a later failure is raised (the
+    endpoint turns it into an SSE error event) instead of restarting
+    and duplicating text.
+    """
+    last_exc: HTTPException | None = None
+    for index, provider in enumerate(providers):
+        emitted = False
+        try:
+            for token in _provider_tokens(provider, system_prompt, question):
+                emitted = True
+                yield token, provider.name
+            return
+        except HTTPException as exc:
+            last_exc = exc
+            if (
+                not emitted
+                and index < len(providers) - 1
+                and _is_retryable_http_error(exc)
+            ):
+                logger.warning(
+                    "llm provider %s stream failed status=%s, "
+                    "trying next provider",
+                    provider.name,
+                    exc.status_code,
+                )
+                continue
+            raise
     assert last_exc is not None
     raise last_exc
 
@@ -1533,7 +1792,7 @@ _rate_hits: dict[str, list[float]] = {}
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    if request.url.path != "/chat":
+    if request.url.path not in ("/chat", "/chat/stream"):
         return await call_next(request)
     client_ip = request.client.host if request.client else "unknown"
     now = time.monotonic()
@@ -1609,7 +1868,10 @@ _HUMAN_REQUEST_RE = re.compile(
 )
 
 
-def build_handoff(reason: str, payload: ChatRequest) -> HandoffInfo:
+def build_handoff(
+    reason: Literal["customer_requested", "low_confidence", "order_not_found"],
+    payload: ChatRequest,
+) -> HandoffInfo:
     """Deterministic escalation packet: why, a one-line summary a
     human can scan, and the conversation attached (history + the
     current question as the last user turn)."""
@@ -1630,12 +1892,25 @@ def build_handoff(reason: str, payload: ChatRequest) -> HandoffInfo:
     )
 
 
-@app.post("/chat", response_model=ChatResponse)
-def chat(
+@dataclass
+class _ChatPlan:
+    """Everything the LLM path needs, built once for /chat and
+    /chat/stream so the two endpoints can never drift apart on
+    guardrail, retrieval, threshold, or prompt."""
+
+    providers: list[LLMProvider]
+    system_prompt: str
+    question: str
+    chunks: list[RetrievedChunk]
+    retrieved: bool
+    search_text: str
+
+
+def _chat_plan(
     payload: ChatRequest,
-    retriever: ChromaRetriever = Depends(get_retriever),
-    x_llm_provider: str | None = Header(default=None),
-):
+    retriever: ChromaRetriever,
+    x_llm_provider: str | None,
+) -> ChatResponse | _ChatPlan:
     question = payload.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="question is empty")
@@ -1844,13 +2119,21 @@ def chat(
             f"{history_block}"
         )
 
-    # Fall back to the next configured provider on a retryable
-    # failure; the answer reports the provider that actually
-    # answered, not the primary.
-    answer, answered_by = generate_with_fallback(
-        providers, system_prompt, question
+    return _ChatPlan(
+        providers=providers,
+        system_prompt=system_prompt,
+        question=question,
+        chunks=chunks,
+        retrieved=retrieved,
+        search_text=context_question
+        + "\n"
+        + "\n".join(c.text for c in chunks),
     )
-    logger.info("llm answered provider=%s", answered_by)
+
+
+def _final_response(
+    payload: ChatRequest, plan: _ChatPlan, answer: str, answered_by: str
+) -> ChatResponse:
     # The LLM backstop refusal: it passed the relevance threshold but
     # the chunks still do not cover the question. Report it
     # structurally and drop the citations/products — citing documents
@@ -1866,17 +2149,109 @@ def chat(
             handoff=build_handoff("low_confidence", payload),
             products=[],
         )
-    search_text = context_question + "\n" + "\n".join(c.text for c in chunks)
     return ChatResponse(
         answer=answer,
         citations=[
             Citation(source=c.source, chunk=c.chunk_index, text=c.text)
-            for c in chunks
+            for c in plan.chunks
         ],
         model=answered_by,
-        retrieved=retrieved,
-        products=find_products(search_text),
+        retrieved=plan.retrieved,
+        products=find_products(plan.search_text),
     )
+
+
+@app.post("/chat", response_model=ChatResponse)
+def chat(
+    payload: ChatRequest,
+    retriever: ChromaRetriever = Depends(get_retriever),
+    x_llm_provider: str | None = Header(default=None),
+):
+    plan = _chat_plan(payload, retriever, x_llm_provider)
+    if isinstance(plan, ChatResponse):
+        return plan
+    # Fall back to the next configured provider on a retryable
+    # failure; the answer reports the provider that actually
+    # answered, not the primary.
+    answer, answered_by = generate_with_fallback(
+        plan.providers, plan.system_prompt, plan.question
+    )
+    logger.info("llm answered provider=%s", answered_by)
+    return _final_response(payload, plan, answer, answered_by)
+
+
+@app.post("/chat/stream")
+def chat_stream(
+    payload: ChatRequest,
+    retriever: ChromaRetriever = Depends(get_retriever),
+    x_llm_provider: str | None = Header(default=None),
+):
+    """SSE streaming twin of /chat.
+
+    Events: ``token`` {text} as the LLM generates, then one ``done``
+    with the full ChatResponse plus ``ttft_ms`` (time to first token
+    actually sent) and ``stream_chunks``. Deterministic paths
+    (guardrail, handoff, order lookup, size/no-ship, threshold
+    refusal) emit ``done`` only — there is nothing to stream. A
+    refusal is never streamed as answer text: tokens are held while
+    the answer could still become exactly UNKNOWN_ANSWER, so an LLM
+    refusal arrives only as refused=true in ``done``. A provider
+    failure after the 200 has gone out arrives as an ``error``
+    event; before the first token it still falls back to the next
+    provider, same as /chat.
+    """
+    plan = _chat_plan(payload, retriever, x_llm_provider)
+
+    def events() -> Iterator[str]:
+        started = time.monotonic()
+        if isinstance(plan, ChatResponse):
+            done = plan.model_dump()
+            done["ttft_ms"] = None
+            done["stream_chunks"] = 0
+            yield f"event: done\ndata: {json.dumps(done)}\n\n"
+            return
+        held: str | None = ""
+        answer = ""
+        answered_by = plan.providers[0].name
+        ttft_ms: float | None = None
+        emitted = 0
+        try:
+            for token, answered_by in stream_with_fallback(
+                plan.providers, plan.system_prompt, plan.question
+            ):
+                answer += token
+                if held is not None:
+                    held += token
+                    if _could_be_refusal(held):
+                        continue
+                    token, held = held, None
+                if ttft_ms is None:
+                    ttft_ms = (time.monotonic() - started) * 1000
+                emitted += 1
+                yield (
+                    "event: token\n"
+                    f"data: {json.dumps({'text': token})}\n\n"
+                )
+        except HTTPException as exc:
+            logger.warning(
+                "stream failed provider=%s status=%s",
+                answered_by,
+                exc.status_code,
+            )
+            yield (
+                "event: error\n"
+                f"data: {json.dumps({'detail': str(exc.detail), 'status': exc.status_code})}\n\n"
+            )
+            return
+        logger.info("llm streamed provider=%s", answered_by)
+        done = _final_response(
+            payload, plan, answer, answered_by
+        ).model_dump()
+        done["ttft_ms"] = ttft_ms
+        done["stream_chunks"] = emitted
+        yield f"event: done\ndata: {json.dumps(done)}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream")
 
 
 @app.post("/admin/docs")

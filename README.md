@@ -70,6 +70,7 @@ The embeddable chat widget lives in `widget/` (Next.js). Deploy it
 | `GET /health` | Liveness, always cheap, no dependency checked. |
 | `GET /ready` | Readiness: is an LLM configured, is retrieval available? |
 | `POST /chat {"question": "...", "history": [...]}` | Answers in English. Returns `answer`, `citations`, `model`, `retrieved`, `refused` (true when the agent declined — guardrail block, below-threshold retrieval, or no coverage; refusals carry no citations/products), plus `handoff` (escalation packet `{reason, summary, conversation}` when a human should take over — customer asked for a person, low-confidence refusal, or order not found; never on guardrail blocks), `order` (when the question is about an order) and `products` (product cards when the answer cites a product). Optional `history` (≤10 `{"role": "user"\|"assistant", "content": "..."}` turns) makes follow-ups work: "What sizes does it come in?" resolves "it" from the prior user turn for retrieval, catalog matching and the prompt. History is client-supplied and untrusted — prior user turns pass the same guardrail, and the prompt labels history as context only, never a source of shop facts. |
+| `POST /chat/stream` | SSE streaming twin of `/chat`, same guardrail/retrieval/refusal semantics (one shared plan builder, so they cannot drift): `token` events as the LLM generates (OpenAI/Gemini/Groq all stream for real; retries and provider fallback only before the first token), then one `done` event with the full `/chat` response plus `ttft_ms` and `stream_chunks`. Deterministic paths (order lookup, size/no-ship, handoff, threshold refusal) emit `done` only. A refusal is never streamed as answer text — tokens are held while the answer could still become exactly the "I don't know" sentence, so it arrives only as `refused: true` in `done`. A provider failure after the 200 has gone out arrives as an `error` event. Shares the `/chat` rate limit. |
 | `GET /orders/{order_id}` | One order by id: status, items, total, tracking, delivery dates. 404 when unknown. |
 | `GET /products` | The catalog: name, price, availability (`in_stock`), variants. |
 | `POST /admin/docs` | Upload or replace a knowledge-base doc (`{"filename": "shipping.md", "content": "..."}`) and re-index it. Requires the `X-Admin-Token` header when `ADMIN_TOKEN` is set. |
@@ -417,18 +418,18 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   failures are 502.
 - **Observability:** structured JSON logs, `X-Request-ID` on every
   response, `/health` + `/ready`.
-- **Safety:** rate limit 60 req/min per IP on `/chat` (429 with
+- **Safety:** rate limit 60 req/min per IP on `/chat` + `/chat/stream` (shared) (429 with
   `Retry-After`), CORS allow-list via env, generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (123 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (131 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
   fallback to line-item sum) and chunking tests (a product entry stays
   in one chunk incl. price/sizes; catalog shape 30/27/3 out-of-stock);
   GitHub Actions runs compile check + tests + the offline eval on every
-  push. `ruff check` is clean except two deliberate `B008` (FastAPI
+  push. `ruff check` is clean except three deliberate `B008` (FastAPI
   `Depends` in defaults — the standard idiom); `mypy` is clean.
 - **Deploy:** `Dockerfile` (Python 3.12-slim, non-root user,
   healthcheck; image size 197.0 MB, verified in CI) and `docker-compose.yml` with a persistent Chroma volume.
@@ -489,6 +490,7 @@ tests/test_eval_scorer.py  # eval scorer: refused flag + citation contract
 tests/test_hybrid_retrieval.py  # BM25 ranking, RRF fusion, relevance threshold
 tests/test_ingest.py  # chunking + catalog-shape tests
 tests/test_shopify_admin.py  # Admin API client tests (MockTransport)
+tests/test_streaming.py  # /chat/stream SSE contract: tokens, refusal hold, fallback
 widget/            # Next.js embeddable chat widget + one-tag embed.js (next build + tsc clean)
 Dockerfile / docker-compose.yml
 .github/workflows/ci.yml
