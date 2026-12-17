@@ -419,10 +419,13 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
 - **Observability:** structured JSON logs, `X-Request-ID` on every
   response, `/health` + `/ready`.
 - **Safety:** rate limit 60 req/min per IP on `/chat` + `/chat/stream` (shared) (429 with
-  `Retry-After`), CORS allow-list via env, generic 500 handler that
+  an honest `Retry-After` — seconds until the oldest hit leaves the
+  window, not a flat 60; stale IPs are pruned so limiter state stays
+  bounded by the last minute's clients), CORS allow-list via env,
+  generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (131 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (135 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -491,6 +494,7 @@ tests/test_hybrid_retrieval.py  # BM25 ranking, RRF fusion, relevance threshold
 tests/test_ingest.py  # chunking + catalog-shape tests
 tests/test_shopify_admin.py  # Admin API client tests (MockTransport)
 tests/test_streaming.py  # /chat/stream SSE contract: tokens, refusal hold, fallback
+tests/test_rate_limit.py # honest Retry-After, stale-IP pruning, window expiry
 widget/            # Next.js embeddable chat widget + one-tag embed.js (next build + tsc clean)
 Dockerfile / docker-compose.yml
 .github/workflows/ci.yml

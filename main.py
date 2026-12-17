@@ -79,6 +79,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -1797,12 +1798,30 @@ async def rate_limit_middleware(request: Request, call_next):
     client_ip = request.client.host if request.client else "unknown"
     now = time.monotonic()
     with _rate_lock:
-        hits = [t for t in _rate_hits.get(client_ip, []) if now - t < 60]
+        # Prune every stale IP, not just this client's: otherwise
+        # _rate_hits keeps one entry per IP ever seen and grows for
+        # the life of the process. The scan is bounded by the IPs
+        # active in the last minute, which is the state we keep.
+        for ip in list(_rate_hits):
+            fresh = [t for t in _rate_hits[ip] if now - t < 60]
+            if fresh:
+                _rate_hits[ip] = fresh
+            else:
+                del _rate_hits[ip]
+        hits = _rate_hits.get(client_ip, [])
         if len(hits) >= settings.rate_limit_per_minute:
+            # Honest Retry-After: seconds until the oldest hit leaves
+            # the 60s window, not a flat 60 that overstates the wait
+            # for a client whose hits are about to expire.
+            retry_after = max(1, math.ceil(60 - (now - hits[0])))
             return JSONResponse(
                 status_code=429,
-                content={"detail": "Too many requests, try again in a minute."},
-                headers={"Retry-After": "60"},
+                content={
+                    "detail": (
+                        f"Too many requests, try again in {retry_after} seconds."
+                    )
+                },
+                headers={"Retry-After": str(retry_after)},
             )
         hits.append(now)
         _rate_hits[client_ip] = hits
