@@ -425,7 +425,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (135 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (140 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -434,6 +434,14 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   GitHub Actions runs compile check + tests + the offline eval on every
   push. `ruff check` is clean except three deliberate `B008` (FastAPI
   `Depends` in defaults — the standard idiom); `mypy` is clean.
+- **Latency (measured, offline):** `python scripts/bench.py` times the
+  six deterministic `/chat/stream` paths (order found/not-found, size,
+  no-ship, guardrail block, handoff) in-process on the shipped
+  snapshot: 120 requests, median time-to-done 6.23 ms, p95 8.83 ms
+  (18/12, this machine — order-of-magnitude, not a benchmark claim).
+  Live LLM TTFT/total latency on the RAG path is **not measured** yet;
+  it needs a provider key run, and the bench fails loudly if a
+  benched question ever stops being deterministic.
 - **Deploy:** `Dockerfile` (Python 3.12-slim, non-root user,
   healthcheck; image size 197.0 MB, verified in CI) and `docker-compose.yml` with a persistent Chroma volume.
 
@@ -487,6 +495,7 @@ data/real-source/  # raw fetches + SOURCE.md as evidence for the snapshot
 docs/              # knowledge base: products, shipping, returns, warranty, faq, size-guide, care
 REAL-DATA.md       # how the real data was fetched + dev-store setup guide
 scripts/eval.py    # 34-question eval (offline or live)
+scripts/bench.py   # deterministic /chat/stream time-to-done bench (no key)
 scripts/eval_cases.json
 tests/test_api.py  # API tests, no key needed
 tests/test_eval_scorer.py  # eval scorer: refused flag + citation contract
@@ -495,6 +504,7 @@ tests/test_ingest.py  # chunking + catalog-shape tests
 tests/test_shopify_admin.py  # Admin API client tests (MockTransport)
 tests/test_streaming.py  # /chat/stream SSE contract: tokens, refusal hold, fallback
 tests/test_rate_limit.py # honest Retry-After, stale-IP pruning, window expiry
+tests/test_bench.py     # bench percentile/summary + paths stay deterministic
 widget/            # Next.js embeddable chat widget + one-tag embed.js (next build + tsc clean)
 Dockerfile / docker-compose.yml
 .github/workflows/ci.yml
