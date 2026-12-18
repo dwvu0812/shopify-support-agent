@@ -141,6 +141,15 @@ logger.propagate = False
 # ---------------------------------------------------------------------------
 
 
+# Absolute abuse ceiling for one question, enforced by the request
+# model before anything else runs. The operator cap
+# (MAX_QUESTION_LENGTH, default 2000) is enforced separately in
+# _chat_plan and may be raised up to this ceiling — before this split
+# the model hardcoded 2000, so raising the env var silently did
+# nothing and long-but-legitimate questions still 422'd.
+QUESTION_HARD_CEILING = 100_000
+
+
 @dataclass
 class Settings:
     openai_api_key: str | None = field(
@@ -223,6 +232,31 @@ class Settings:
             float(raw) if (raw := os.getenv("GUARDRAIL_THRESHOLD")) else None
         )
     )
+
+    def __post_init__(self) -> None:
+        # Fail at startup on values that would reject every request
+        # or disable a bound, instead of booting into a broken app:
+        # a 0/negative cap, rate limit, timeout, or top-k is an
+        # operator typo, not a configuration.
+        if not 1 <= self.max_question_length <= QUESTION_HARD_CEILING:
+            raise ValueError(
+                "MAX_QUESTION_LENGTH must be between 1 and "
+                f"{QUESTION_HARD_CEILING}, got {self.max_question_length}"
+            )
+        if self.rate_limit_per_minute < 1:
+            raise ValueError(
+                "RATE_LIMIT_PER_MINUTE must be >= 1, "
+                f"got {self.rate_limit_per_minute}"
+            )
+        if self.llm_timeout_seconds <= 0:
+            raise ValueError(
+                "LLM_TIMEOUT_SECONDS must be > 0, "
+                f"got {self.llm_timeout_seconds}"
+            )
+        if self.retrieval_top_k < 1:
+            raise ValueError(
+                f"RETRIEVAL_TOP_K must be >= 1, got {self.retrieval_top_k}"
+            )
 
     @property
     def llm_configured(self) -> bool:
@@ -318,7 +352,10 @@ MAX_HISTORY_TURNS = 10
 
 
 class ChatRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
+    # Hard ceiling only; the operator cap (settings.max_question_length)
+    # is checked in _chat_plan so MAX_QUESTION_LENGTH can be raised
+    # above the 2000 default as well as lowered.
+    question: str = Field(min_length=1, max_length=QUESTION_HARD_CEILING)
     history: list[ChatMessage] = Field(
         default_factory=list, max_length=MAX_HISTORY_TURNS
     )

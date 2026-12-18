@@ -425,7 +425,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (140 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (151 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -464,7 +464,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
 | `SHOPIFY_ADMIN_TOKEN` | — | Admin API access token (`read_products` + `read_orders`); without this + `SHOP_URL` the app serves the local snapshot |
 | `ADMIN_TOKEN` | — | If set, `/admin/docs` requires `X-Admin-Token` |
 | `RETRIEVAL_TOP_K` | `3` | Chunks retrieved per question |
-| `MAX_QUESTION_LENGTH` | `2000` | Max question length (chars) |
+| `MAX_QUESTION_LENGTH` | `2000` | Max question length (chars); raisable up to a 100,000 hard ceiling — non-positive caps/rate-limit/timeout/top-k fail at startup instead of rejecting every request |
 | `RATE_LIMIT_PER_MINUTE` | `60` | Per-IP limit on `/chat` |
 | `GUARDRAIL_ENABLED` | `1` | `0` disables the guardrail (centroid + rules) |
 | `GUARDRAIL_CENTROIDS_PATH` | `data/guardrail/centroids.json` | Learned centroids + tuned threshold |
@@ -505,6 +505,7 @@ tests/test_shopify_admin.py  # Admin API client tests (MockTransport)
 tests/test_streaming.py  # /chat/stream SSE contract: tokens, refusal hold, fallback
 tests/test_rate_limit.py # honest Retry-After, stale-IP pruning, window expiry
 tests/test_bench.py     # bench percentile/summary + paths stay deterministic
+tests/test_settings.py  # MAX_QUESTION_LENGTH raise/lower + startup validation
 widget/            # Next.js embeddable chat widget + one-tag embed.js (next build + tsc clean)
 Dockerfile / docker-compose.yml
 .github/workflows/ci.yml
