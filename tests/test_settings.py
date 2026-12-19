@@ -84,3 +84,64 @@ def test_invalid_settings_fail_at_startup(kwargs):
 def test_hard_ceiling_still_bounds_payload():
     with pytest.raises(ValueError):
         main.ChatRequest(question="x" * (QUESTION_HARD_CEILING + 1))
+
+
+def _long_history_turn(chars: int) -> str:
+    base = "Where is my order #1001? "
+    filler = "please check the tracking details for me. "
+    return (base + filler * (chars // len(filler) + 1))[:chars].strip()
+
+
+def test_raised_cap_allows_long_history_turn(monkeypatch):
+    # A question asked under a raised cap comes back as history on the
+    # next turn; the old hardcoded 2000 model cap 422'd it.
+    monkeypatch.setattr(main.settings, "max_question_length", 5000)
+    resp = TestClient(app).post(
+        "/chat",
+        json={
+            "question": "Where is my order #1001?",
+            "history": [
+                {"role": "user", "content": _long_history_turn(2500)}
+            ],
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["order"]["id"] == "1001"
+
+
+def test_default_cap_rejects_long_history_turn_with_named_cap(monkeypatch):
+    monkeypatch.setattr(main.settings, "max_question_length", 2000)
+    resp = TestClient(app).post(
+        "/chat",
+        json={
+            "question": "Where is my order #1001?",
+            "history": [
+                {"role": "user", "content": _long_history_turn(2100)}
+            ],
+        },
+    )
+    # 400 from the settings check naming the cap, not a bare 422.
+    assert resp.status_code == 400
+    assert "2000" in resp.json()["detail"]
+
+
+def test_lowered_cap_cannot_be_bypassed_via_history(monkeypatch):
+    monkeypatch.setattr(main.settings, "max_question_length", 500)
+    resp = TestClient(app).post(
+        "/chat",
+        json={
+            "question": "Where is my order #1001?",
+            "history": [
+                {"role": "assistant", "content": _long_history_turn(1500)}
+            ],
+        },
+    )
+    assert resp.status_code == 400
+    assert "500" in resp.json()["detail"]
+
+
+def test_history_turn_hard_ceiling_still_bounds_payload():
+    with pytest.raises(ValueError):
+        main.ChatMessage(
+            role="user", content="x" * (QUESTION_HARD_CEILING + 1)
+        )

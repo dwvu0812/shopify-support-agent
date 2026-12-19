@@ -336,7 +336,13 @@ class ChatMessage(BaseModel):
     guardrail as the current question (see /chat step 0)."""
 
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=2000)
+    # Hard ceiling only, like ChatRequest.question: the operator cap
+    # (settings.max_question_length) is enforced per history turn in
+    # _chat_plan. A hardcoded 2000 here meant a question legitimately
+    # asked under a raised cap 422'd when the client sent it back as
+    # history on the next turn — and a lowered cap could be bypassed
+    # 10 turns x 2000 chars at a time through history.
+    content: str = Field(min_length=1, max_length=QUESTION_HARD_CEILING)
 
     @field_validator("content")
     @classmethod
@@ -1974,6 +1980,17 @@ def _chat_plan(
         raise HTTPException(
             status_code=400,
             detail=f"question longer than {settings.max_question_length} chars",
+        )
+    if any(
+        len(m.content) > settings.max_question_length
+        for m in payload.history
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "history turn longer than "
+                f"{settings.max_question_length} chars"
+            ),
         )
 
     # 0) Guardrail first — a blocked prompt never reaches order data,
