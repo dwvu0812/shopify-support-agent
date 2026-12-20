@@ -1918,12 +1918,36 @@ def ready(retriever: ChromaRetriever = Depends(get_retriever)):
     )
 
 
+def _normalize_order_id(order_id: str) -> str:
+    """Canonical display id, or 422 naming the problem.
+
+    Customers copy the id as shown on their confirmation — "#1002",
+    sometimes with surrounding spaces — and the chat path already
+    accepts that form (``extract_order_id`` pulls the digits out of
+    "#1002"). This endpoint used the raw path segment as the lookup
+    key, so ``GET /orders/%231002`` 404ed on an order that exists.
+    A non-numeric id can never exist either (Shopify display ids are
+    numeric), yet it used to trigger a full live-store scan (up to
+    20 pages) before the inevitable 404; reject it up front instead.
+    """
+    cleaned = order_id.strip().removeprefix("#").strip()
+    if not cleaned.isdigit() or len(cleaned) > 20:
+        raise HTTPException(
+            status_code=422,
+            detail="order_id must be the numeric order id, e.g. 1002 or #1002",
+        )
+    return cleaned.lstrip("0") or "0"
+
+
 @app.get("/orders/{order_id}", response_model=OrderInfo)
 def get_order_endpoint(order_id: str):
     """Look up one order by id. 404 when the order does not exist."""
-    order = get_order(order_id)
+    normalized = _normalize_order_id(order_id)
+    order = get_order(normalized)
     if order is None:
-        raise HTTPException(status_code=404, detail=f"Order #{order_id} not found")
+        raise HTTPException(
+            status_code=404, detail=f"Order #{normalized} not found"
+        )
     return order
 
 

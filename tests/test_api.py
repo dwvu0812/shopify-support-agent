@@ -170,6 +170,26 @@ def test_get_order_endpoint(monkeypatch):
     assert client.get("/orders/9999").status_code == 404
 
 
+def test_get_order_endpoint_accepts_display_id_forms(monkeypatch):
+    """The id as customers copy it — "#1002", padded, leading zero —
+    must find the same order the chat path finds from "#1002"."""
+    client = make_client(monkeypatch)
+    for path in ("/orders/%231002", "/orders/%20%231002%20", "/orders/01002"):
+        resp = client.get(path)
+        assert resp.status_code == 200, path
+        assert resp.json()["id"] == "1002"
+
+
+def test_get_order_endpoint_rejects_non_numeric_id(monkeypatch):
+    """A non-numeric id can never exist; 422 naming order_id instead
+    of a live-store scan ending in a misleading 404."""
+    client = make_client(monkeypatch)
+    for path in ("/orders/abc", "/orders/%23", "/orders/1002x", "/orders/" + "9" * 21):
+        resp = client.get(path)
+        assert resp.status_code == 422, path
+        assert "order_id" in resp.json()["detail"]
+
+
 def test_list_products(monkeypatch):
     client = make_client(monkeypatch)
     resp = client.get("/products")
