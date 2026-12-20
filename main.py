@@ -2337,27 +2337,35 @@ def admin_upload_doc(
     Body: {"filename": "shipping.md", "content": "..."}.
     If ADMIN_TOKEN is set in the environment, the request must carry
     header ``X-Admin-Token`` with the same value, otherwise 401.
-    Re-indexing needs an embedding key (500 without one).
+    Re-indexing needs an embedding key (500 without one); a failed
+    embed leaves the previous document and index untouched.
     """
     if settings.admin_token and x_admin_token != settings.admin_token:
         raise HTTPException(status_code=401, detail="Invalid admin token")
+
+    # Chunk and embed FIRST, before touching the file or the index.
+    # Embedding is the step that fails in practice (no key, provider
+    # quota/5xx); doing it first means a failed upload changes
+    # nothing — the previous doc stays on disk and its old chunks
+    # stay indexed, instead of a half-applied state where the file
+    # is new but the index has lost the document entirely.
+    from ingest import chunk_documents  # lazy: ingest imports main
+
+    source = f"docs/{payload.filename}"
+    chunks = chunk_documents([(source, payload.content)])
+    embeddings = [embed_text(text) for _, _, text in chunks]
 
     docs_dir = Path(settings.docs_dir)
     docs_dir.mkdir(parents=True, exist_ok=True)
     target = docs_dir / payload.filename
     target.write_text(payload.content, encoding="utf-8")
 
-    # Re-index just this document: drop its old chunks, embed the new ones.
-    from ingest import chunk_documents  # lazy: ingest imports main
-
-    source = f"docs/{payload.filename}"
-    chunks = chunk_documents([(source, payload.content)])
+    # Re-index just this document: drop its old chunks, add the new ones.
     collection = get_retriever()._get_collection()
     try:
         collection.delete(where={"source": source})
     except Exception as exc:  # noqa: BLE001 - nothing to delete yet
         logger.debug("No existing chunks to delete for %s: %s", source, exc)
-    embeddings = [embed_text(text) for _, _, text in chunks]
     collection.add(
         ids=[f"{source}-{i}" for source, i, _ in chunks],
         documents=[text for _, _, text in chunks],

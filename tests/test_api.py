@@ -222,6 +222,48 @@ def test_admin_upload_doc_reindexes(monkeypatch, tmp_path):
     main._retriever = None
 
 
+def test_admin_upload_doc_embed_failure_keeps_old_doc(monkeypatch, tmp_path):
+    """A failed embed must not half-apply: old file stays, no swap."""
+    monkeypatch.setattr(main.settings, "docs_dir", str(tmp_path))
+    monkeypatch.setattr(main.settings, "chroma_path", str(tmp_path / "chroma"))
+    monkeypatch.setattr(main.settings, "admin_token", None)
+    (tmp_path / "policy.md").write_text("Free returns within 30 days.")
+
+    def _no_key(text):
+        raise RuntimeError("no embedding key configured")
+
+    monkeypatch.setattr(main, "embed_text", _no_key)
+    main._retriever = None
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.post(
+        "/admin/docs",
+        json={"filename": "policy.md", "content": "Free returns within 60 days."},
+    )
+    assert resp.status_code == 500
+    assert (tmp_path / "policy.md").read_text() == "Free returns within 30 days."
+    main._retriever = None
+
+
+def test_admin_upload_doc_embed_failure_creates_no_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(main.settings, "docs_dir", str(tmp_path))
+    monkeypatch.setattr(main.settings, "chroma_path", str(tmp_path / "chroma"))
+    monkeypatch.setattr(main.settings, "admin_token", None)
+
+    def _no_key(text):
+        raise RuntimeError("no embedding key configured")
+
+    monkeypatch.setattr(main, "embed_text", _no_key)
+    main._retriever = None
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.post(
+        "/admin/docs",
+        json={"filename": "new.md", "content": "Brand new policy."},
+    )
+    assert resp.status_code == 500
+    assert not (tmp_path / "new.md").exists()
+    main._retriever = None
+
+
 def test_admin_upload_doc_rejects_bad_filename(monkeypatch, tmp_path):
     monkeypatch.setattr(main.settings, "docs_dir", str(tmp_path))
     client = make_client(monkeypatch)
