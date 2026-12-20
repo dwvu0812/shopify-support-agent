@@ -99,7 +99,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from openai import OpenAI
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.guardrail import GUARDRAIL_REFUSAL, Guardrail, GuardrailVerdict
 
@@ -335,6 +335,11 @@ class ChatMessage(BaseModel):
     as a source of shop facts, and user turns go through the same
     guardrail as the current question (see /chat step 0)."""
 
+    # Unknown fields are rejected, not silently dropped: a client
+    # sending {"role": ..., "contents": ...} would otherwise lose the
+    # turn's text without any error naming the mistake.
+    model_config = ConfigDict(extra="forbid")
+
     role: Literal["user", "assistant"]
     # Hard ceiling only, like ChatRequest.question: the operator cap
     # (settings.max_question_length) is enforced per history turn in
@@ -358,6 +363,11 @@ MAX_HISTORY_TURNS = 10
 
 
 class ChatRequest(BaseModel):
+    # Unknown fields are rejected, not silently dropped: a client
+    # sending "histroy" instead of "history" would otherwise get a
+    # 200 answer built without the conversation it meant to send.
+    model_config = ConfigDict(extra="forbid")
+
     # Hard ceiling only; the operator cap (settings.max_question_length)
     # is checked in _chat_plan so MAX_QUESTION_LENGTH can be raised
     # above the 2000 default as well as lowered.
@@ -441,6 +451,11 @@ class ReadyResponse(BaseModel):
 
 
 class AdminDocRequest(BaseModel):
+    # Same strictness as the chat bodies: an unsupported field (say a
+    # "replace": true the endpoint does not implement) must 422
+    # instead of being accepted and silently ignored.
+    model_config = ConfigDict(extra="forbid")
+
     filename: str
     content: str
 

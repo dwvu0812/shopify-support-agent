@@ -969,3 +969,46 @@ def test_chat_normal_answer_and_guardrail_have_no_handoff(monkeypatch):
     assert body["refused"] is True
     assert body["model"] == "guardrail"
     assert body["handoff"] is None
+
+
+def test_chat_rejects_unknown_fields(monkeypatch):
+    """A misspelled "histroy" must 422 naming the field, not return a
+    200 answer built without the conversation the client sent."""
+    client = make_client(monkeypatch)
+    resp = client.post("/chat", json={
+        "question": "What sizes does it come in?",
+        "histroy": [{"role": "user", "content": "Tell me about the jacket"}],
+    })
+    assert resp.status_code == 422
+    assert "histroy" in resp.text
+
+
+def test_chat_stream_rejects_unknown_fields(monkeypatch):
+    client = make_client(monkeypatch)
+    resp = client.post("/chat/stream", json={
+        "question": "How long is shipping?", "stream": True,
+    })
+    assert resp.status_code == 422
+    assert "stream" in resp.text
+
+
+def test_chat_rejects_unknown_field_inside_history_turn(monkeypatch):
+    client = make_client(monkeypatch)
+    resp = client.post("/chat", json={
+        "question": "What sizes does it come in?",
+        "history": [{"role": "user", "content": "The jacket",
+                     "timestamp": "2026-12-20"}],
+    })
+    assert resp.status_code == 422
+    assert "timestamp" in resp.text
+
+
+def test_admin_doc_rejects_unknown_fields(monkeypatch):
+    """An unsupported admin field must not be accepted and ignored:
+    the operator would believe it took effect when it did not."""
+    client = make_client(monkeypatch)
+    resp = client.post("/admin/docs", json={
+        "filename": "faq.md", "content": "# FAQ", "replace": True,
+    })
+    assert resp.status_code == 422
+    assert "replace" in resp.text
