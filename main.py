@@ -111,6 +111,23 @@ load_dotenv()
 
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
+# A client-supplied X-Request-ID is echoed on the response, written
+# into every JSON log line for the request, and returned in the 500
+# body, so it is only honoured as a bounded, log-safe token: at most
+# 128 chars of [A-Za-z0-9._:-] starting alphanumeric, which covers
+# UUIDs, ULIDs and dotted/colon service ids. Anything else (overlong,
+# spaces, quotes, slashes) is replaced with a generated UUID instead
+# of rejecting the request: the id is observability plumbing, not
+# part of the client's contract.
+_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+def _safe_request_id(raw: str | None) -> str:
+    candidate = (raw or "").strip()
+    if _REQUEST_ID_RE.fullmatch(candidate):
+        return candidate
+    return str(uuid.uuid4())
+
 
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
@@ -1838,7 +1855,7 @@ app.add_middleware(
 
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    request_id = _safe_request_id(request.headers.get("X-Request-ID"))
     request_id_var.set(request_id)
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
