@@ -420,7 +420,10 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   503 with `Retry-After: 60` (retryable); other final provider
   failures are 502.
 - **Observability:** structured JSON logs, `X-Request-ID` on every
-  response, `/health` + `/ready`.
+  response (a client-supplied id is honoured only as a bounded
+  log-safe token, <=128 chars of `[A-Za-z0-9._:-]`; anything else
+  is replaced with a generated UUID so one header cannot bloat
+  the logs), `/health` + `/ready`.
 - **Safety:** rate limit 60 req/min per IP on `/chat` + `/chat/stream` (shared) (429 with
   an honest `Retry-After` — seconds until the oldest hit leaves the
   window, not a flat 60; stale IPs are pruned so limiter state stays
@@ -428,7 +431,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (163 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (166 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total

@@ -1032,3 +1032,43 @@ def test_admin_doc_rejects_unknown_fields(monkeypatch):
     })
     assert resp.status_code == 422
     assert "replace" in resp.text
+
+
+def test_request_id_valid_client_id_is_echoed(monkeypatch):
+    """Bounded, log-safe ids (UUID/ULID/service style) pass through,
+    including the 128-char boundary and padded form."""
+    client = make_client(monkeypatch)
+    for raw, expected in [
+        ("550e8400-e29b-41d4-a716-446655440000",
+         "550e8400-e29b-41d4-a716-446655440000"),
+        ("svc.checkout:eu-1_2", "svc.checkout:eu-1_2"),
+        ("a" * 128, "a" * 128),
+        ("  abc-123  ", "abc-123"),
+    ]:
+        resp = client.get("/health", headers={"X-Request-ID": raw})
+        assert resp.status_code == 200
+        assert resp.headers["X-Request-ID"] == expected
+
+
+def test_request_id_overlong_client_id_is_replaced(monkeypatch):
+    """An overlong id must not round-trip into the response header
+    and every JSON log line; a generated UUID replaces it."""
+    client = make_client(monkeypatch)
+    for raw in ["a" * 129, "a" * 5000]:
+        resp = client.get("/health", headers={"X-Request-ID": raw})
+        assert resp.status_code == 200
+        echoed = resp.headers["X-Request-ID"]
+        assert echoed != raw
+        assert len(echoed) == 36  # generated UUID
+
+
+def test_request_id_unsafe_client_id_is_replaced(monkeypatch):
+    """Ids with spaces/quotes/slashes (or a non-alphanumeric start)
+    are not log-safe tokens, so they are replaced, not echoed."""
+    client = make_client(monkeypatch)
+    for raw in ["has space", 'quote"x', "slash/x", "-leading"]:
+        resp = client.get("/health", headers={"X-Request-ID": raw})
+        assert resp.status_code == 200
+        echoed = resp.headers["X-Request-ID"]
+        assert echoed != raw
+        assert len(echoed) == 36  # generated UUID
