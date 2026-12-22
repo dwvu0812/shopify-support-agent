@@ -427,11 +427,16 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
 - **Safety:** rate limit 60 req/min per IP on `/chat` + `/chat/stream` (shared) (429 with
   an honest `Retry-After` — seconds until the oldest hit leaves the
   window, not a flat 60; stale IPs are pruned so limiter state stays
-  bounded by the last minute's clients), CORS allow-list via env,
+  bounded by the last minute's clients), request-body byte cap on
+  both chat paths (413 before JSON parsing — the question/history
+  length caps only run on parsed JSON, so the cap is derived from
+  `MAX_QUESTION_LENGTH` × 11 turns × 6 bytes of `\uXXXX` escaping
+  and counts actual streamed bytes, chunked bodies included),
+  CORS allow-list via env,
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (170 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (174 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
