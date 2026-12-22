@@ -8,7 +8,10 @@ noticed a non-refusal case the agent had actually declined.
 """
 
 import importlib.util
+import json
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -114,3 +117,45 @@ def test_unknown_order_is_an_answer_not_a_refusal():
         refused=True,
     )
     assert not declined["passed"] and not declined["refused_ok"]
+
+
+def _write_cases(tmp_path, cases):
+    path = tmp_path / "cases.json"
+    path.write_text(
+        cases if isinstance(cases, str) else json.dumps(cases), encoding="utf-8"
+    )
+    return path
+
+
+def test_load_cases_accepts_the_shipped_eval_set():
+    cases = eval_script.load_cases(ROOT / "scripts" / "eval_cases.json")
+    assert len(cases) == 34
+
+
+def test_load_cases_rejects_empty_and_malformed_files(tmp_path):
+    # An empty list used to reach the accuracy line and divide by
+    # zero; invalid JSON dumped a raw traceback.
+    with pytest.raises(ValueError, match="non-empty"):
+        eval_script.load_cases(_write_cases(tmp_path, []))
+    with pytest.raises(ValueError, match="invalid JSON"):
+        eval_script.load_cases(_write_cases(tmp_path, "[{"))
+
+
+def test_load_cases_names_the_broken_case(tmp_path):
+    broken = [ANSWER_CASE, {"question": "No expected fact?", "citation": None}]
+    with pytest.raises(ValueError, match="case 2.*'expected'"):
+        eval_script.load_cases(_write_cases(tmp_path, broken))
+    missing_citation = [{"question": "Q?", "expected": "fact"}]
+    with pytest.raises(ValueError, match="'citation'"):
+        eval_script.load_cases(_write_cases(tmp_path, missing_citation))
+
+
+def test_load_cases_rejects_refusal_with_citation_and_duplicates(tmp_path):
+    # A refusal case with a citation can never pass the scorer, so it
+    # must fail at load time instead of reading as an agent regression.
+    impossible = [dict(REFUSAL_CASE, citation="faq.md")]
+    with pytest.raises(ValueError, match="refusal cases must have citation null"):
+        eval_script.load_cases(_write_cases(tmp_path, impossible))
+    duplicated = [ANSWER_CASE, dict(ANSWER_CASE)]
+    with pytest.raises(ValueError, match="duplicate question"):
+        eval_script.load_cases(_write_cases(tmp_path, duplicated))

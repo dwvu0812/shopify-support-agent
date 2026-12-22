@@ -272,6 +272,71 @@ def score(results):
     return rows, correct
 
 
+def _is_nonempty_str(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_str_or_str_list(value) -> bool:
+    if _is_nonempty_str(value):
+        return True
+    return (
+        isinstance(value, list)
+        and bool(value)
+        and all(_is_nonempty_str(item) for item in value)
+    )
+
+
+def load_cases(path) -> list:
+    """Load and validate an eval cases file, failing fast with the
+    offending case named.
+
+    Without this, a malformed case surfaced as a KeyError halfway
+    through a two-minute live run (or a ZeroDivisionError for an
+    empty file), and a refusal case carrying a citation — which the
+    scorer can never pass, since refusals must cite nothing — read
+    as an agent regression instead of a broken case. Duplicate
+    questions silently double-weight one behaviour in the score.
+    """
+    raw = Path(path).read_text(encoding="utf-8")
+    try:
+        cases = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(cases, list) or not cases:
+        raise ValueError(f"{path}: expected a non-empty JSON list of cases")
+    seen_questions = set()
+    for i, case in enumerate(cases, 1):
+        where = f"{path} case {i}"
+        if not isinstance(case, dict):
+            raise ValueError(f"{where}: expected an object, got {type(case).__name__}")
+        if not _is_nonempty_str(case.get("question")):
+            raise ValueError(f"{where}: 'question' must be a non-empty string")
+        question = case["question"].strip().lower()
+        if question in seen_questions:
+            raise ValueError(f"{where}: duplicate question {case['question']!r}")
+        seen_questions.add(question)
+        if not _is_str_or_str_list(case.get("expected")):
+            raise ValueError(
+                f"{where}: 'expected' must be a non-empty string or list of them"
+            )
+        if "citation" not in case:
+            raise ValueError(f"{where}: missing 'citation' (use null for none)")
+        citation = case["citation"]
+        if citation is not None and not _is_str_or_str_list(citation):
+            raise ValueError(
+                f"{where}: 'citation' must be null, a source string, or a list of them"
+            )
+        refusal = case.get("refusal", False)
+        if not isinstance(refusal, bool):
+            raise ValueError(f"{where}: 'refusal' must be true or false")
+        if refusal and citation is not None:
+            raise ValueError(
+                f"{where}: refusal cases must have citation null — "
+                "the scorer requires refusals to cite nothing"
+            )
+    return cases
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the 34-question eval.")
     parser.add_argument("--url", default=None, help="Live API base URL (offline if omitted).")
@@ -280,7 +345,11 @@ def main() -> int:
                         help="Seconds between live questions (Gemini free-tier pacing).")
     args = parser.parse_args()
 
-    cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
+    try:
+        cases = load_cases(args.cases)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     mode = "live" if args.url else "offline"
     print(f"Eval mode: {mode} ({len(cases)} questions)")
     results = run_live(cases, args.url, delay=args.delay) if args.url else run_offline(cases)
