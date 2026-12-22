@@ -1934,6 +1934,56 @@ class ChatBodySizeLimitMiddleware:
         await response(scope, receive, send)
 
 
+class SecurityHeadersMiddleware:
+    """Stamp no-store / nosniff / no-referrer on every response.
+
+    Chat and order answers carry customer order data (status,
+    tracking numbers, totals), so no browser or intermediary cache
+    may store them: Cache-Control: no-store. X-Content-Type-Options:
+    nosniff keeps a JSON body from being sniffed as HTML if a client
+    renders it in a page, and Referrer-Policy: no-referrer keeps
+    order ids in URLs out of outbound referrers. Pure ASGI and added
+    last (outermost) so error responses raised by inner middleware
+    -- the 413 body cap, the 429 rate limit -- carry the headers
+    too, not just successful route responses. A header the
+    downstream app set deliberately is never overwritten.
+    """
+
+    _HEADERS = (
+        (b"cache-control", b"no-store"),
+        (b"x-content-type-options", b"nosniff"),
+        (b"referrer-policy", b"no-referrer"),
+    )
+
+    def __init__(self, app: Callable[..., Awaitable[None]]) -> None:
+        self.app = app
+
+    async def __call__(
+        self,
+        scope: MutableMapping[str, Any],
+        receive: Callable[[], Awaitable[MutableMapping[str, Any]]],
+        send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
+    ) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(
+            message: MutableMapping[str, Any],
+        ) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                present = {name.lower() for name, _ in headers}
+                headers.extend(
+                    (name, value)
+                    for name, value in self._HEADERS
+                    if name not in present
+                )
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
 app = FastAPI(title="shopify-support-agent", version="1.0.0")
 
 app.add_middleware(
@@ -1997,6 +2047,11 @@ async def rate_limit_middleware(request: Request, call_next):
         hits.append(now)
         _rate_hits[client_ip] = hits
     return await call_next(request)
+
+
+# Added last so it wraps every other middleware: 413/429 error
+# responses carry the security headers too.
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.exception_handler(Exception)
