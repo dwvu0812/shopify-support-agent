@@ -439,7 +439,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (178 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (187 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -482,8 +482,8 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
 | `RATE_LIMIT_PER_MINUTE` | `60` | Per-IP limit on `/chat` |
 | `GUARDRAIL_ENABLED` | `1` | `0` disables the guardrail (centroid + rules) |
 | `GUARDRAIL_CENTROIDS_PATH` | `data/guardrail/centroids.json` | Learned centroids + tuned threshold |
-| `GUARDRAIL_THRESHOLD` | (from file) | Override the tuned centroid threshold |
-| `LLM_TIMEOUT_SECONDS` | `60` | LLM request timeout |
+| `GUARDRAIL_THRESHOLD` | (from file) | Override the tuned centroid threshold — must be finite (`nan`/`inf` would silently disable the centroid layer, so they fail at startup) |
+| `LLM_TIMEOUT_SECONDS` | `60` | LLM + embedding request timeout — must be finite and > 0 (`nan`/`inf` fail at startup instead of removing the bound) |
 | `LOG_LEVEL` | `INFO` | Log level |
 | `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed frontend origins |
 

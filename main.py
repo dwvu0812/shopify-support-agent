@@ -265,10 +265,33 @@ class Settings:
                 "RATE_LIMIT_PER_MINUTE must be >= 1, "
                 f"got {self.rate_limit_per_minute}"
             )
-        if self.llm_timeout_seconds <= 0:
+        # float("nan") parses from the env and every NaN comparison
+        # is False, so a bare `<= 0` check let LLM_TIMEOUT_SECONDS=nan
+        # boot; `inf` booted too and silently removed the timeout
+        # bound the operator thought they had set.
+        if not math.isfinite(self.llm_timeout_seconds) or (
+            self.llm_timeout_seconds <= 0
+        ):
             raise ValueError(
-                "LLM_TIMEOUT_SECONDS must be > 0, "
+                "LLM_TIMEOUT_SECONDS must be finite and > 0, "
                 f"got {self.llm_timeout_seconds}"
+            )
+        # Same NaN trap on the other float bounds: a NaN BM25 floor
+        # makes `best < floor` always False, so weak retrieval stops
+        # refusing; a NaN/inf guardrail threshold makes
+        # `score >= threshold` always False, so the centroid layer
+        # never blocks. Both boot into a silently weaker app.
+        if not math.isfinite(self.retrieval_min_bm25_score):
+            raise ValueError(
+                "RETRIEVAL_MIN_BM25_SCORE must be finite, "
+                f"got {self.retrieval_min_bm25_score}"
+            )
+        if self.guardrail_threshold is not None and not math.isfinite(
+            self.guardrail_threshold
+        ):
+            raise ValueError(
+                "GUARDRAIL_THRESHOLD must be finite, "
+                f"got {self.guardrail_threshold}"
             )
         if self.retrieval_top_k < 1:
             raise ValueError(
@@ -1354,7 +1377,13 @@ def embed_text(text: str) -> list[float]:
             req.add_header("Content-Type", "application/json")
             req.add_header("x-goog-api-key", settings.gemini_api_key)
             try:
-                with urllib.request.urlopen(req, timeout=60) as resp:
+                # The operator timeout bounds embedding calls too:
+                # this hardcoded 60, so lowering LLM_TIMEOUT_SECONDS
+                # still left retrieval waiting a full minute on a
+                # hung embedding request.
+                with urllib.request.urlopen(
+                    req, timeout=settings.llm_timeout_seconds
+                ) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 if not _retryable(exc.code) or attempt == settings.llm_max_retries - 1:
