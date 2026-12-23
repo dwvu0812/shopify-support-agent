@@ -194,3 +194,35 @@ def test_history_turn_hard_ceiling_still_bounds_payload():
         main.ChatMessage(
             role="user", content="x" * (QUESTION_HARD_CEILING + 1)
         )
+
+
+# GUARDRAIL_ENABLED used to parse as ``!= "0"``, so "false"/"no"/"off"
+# (the values an operator actually writes to disable something) all
+# booted with the guardrail still on.
+@pytest.mark.parametrize("raw", ["0", "false", "False", "no", "off", " 0 "])
+def test_guardrail_enabled_false_env_values(monkeypatch, raw):
+    monkeypatch.setenv("GUARDRAIL_ENABLED", raw)
+    assert Settings().guardrail_enabled is False
+
+
+@pytest.mark.parametrize("raw", ["1", "true", "yes", "on"])
+def test_guardrail_enabled_true_env_values(monkeypatch, raw):
+    monkeypatch.setenv("GUARDRAIL_ENABLED", raw)
+    assert Settings().guardrail_enabled is True
+
+
+@pytest.mark.parametrize("raw", ["banana", "", "2"])
+def test_guardrail_enabled_invalid_env_fails_naming_variable(
+    monkeypatch, raw
+):
+    monkeypatch.setenv("GUARDRAIL_ENABLED", raw)
+    with pytest.raises(ValueError, match="GUARDRAIL_ENABLED"):
+        Settings()
+
+
+@pytest.mark.parametrize("value", ["false", 0, 1])
+def test_guardrail_enabled_direct_non_bool_fails(value):
+    # "false" is truthy; 0/1 are ints, not bools. All three used to
+    # slip through and silently decide the guardrail state.
+    with pytest.raises(TypeError, match="GUARDRAIL_ENABLED"):
+        Settings(guardrail_enabled=value)

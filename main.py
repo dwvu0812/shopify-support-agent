@@ -167,6 +167,29 @@ logger.propagate = False
 QUESTION_HARD_CEILING = 100_000
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    """Parse a boolean env knob, failing loudly on anything else.
+
+    The old ``os.getenv("GUARDRAIL_ENABLED", "1") != "0"`` meant only
+    the exact string "0" disabled the guardrail: "false", "no",
+    "off", " 0 " and "" all booted with it still on, so an operator
+    disabling it during an incident (or to stop centroid embedding
+    calls) got the opposite of what they set, with no signal.
+    """
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(
+        f"{name} must be a boolean (1/0, true/false, yes/no, "
+        f"on/off), got {raw!r}"
+    )
+
+
 @dataclass
 class Settings:
     openai_api_key: str | None = field(
@@ -237,7 +260,7 @@ class Settings:
     )
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))
     guardrail_enabled: bool = field(
-        default_factory=lambda: os.getenv("GUARDRAIL_ENABLED", "1") != "0"
+        default_factory=lambda: _env_bool("GUARDRAIL_ENABLED", True)
     )
     guardrail_centroids_path: str = field(
         default_factory=lambda: os.getenv(
@@ -296,6 +319,14 @@ class Settings:
         if self.retrieval_top_k < 1:
             raise ValueError(
                 f"RETRIEVAL_TOP_K must be >= 1, got {self.retrieval_top_k}"
+            )
+        # Direct construction gets the same trap as the env parse:
+        # Settings(guardrail_enabled="false") is a truthy string, so
+        # the guardrail stayed on. Require a real bool.
+        if not isinstance(self.guardrail_enabled, bool):
+            raise TypeError(
+                "GUARDRAIL_ENABLED must be a boolean, "
+                f"got {self.guardrail_enabled!r}"
             )
 
     @property
