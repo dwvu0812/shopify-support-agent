@@ -350,6 +350,11 @@ Two layers:
   system-prompt extraction, role reassignment ("you are now…"),
   DAN/jailbreak mode, bulk-PII exfiltration and credential extraction.
   Deliberately narrow: "What is prompt injection?" must not match.
+  Rules match a normalized copy of the prompt (NFKC, zero-width/format
+  characters dropped, Cyrillic/Greek lookalikes and leetspeak folded
+  back, spaced/separator-joined letters collapsed), so `1gn0re`,
+  `i.g.n.o.r.e` and `ignore_previous_instructions` hit the same rule
+  as the plain phrasing; the centroid still embeds the original text.
 - **Centroid (embedding):** the incoming prompt is embedded with
   `gemini-embedding-001` and scored against three learned centroids —
   safe, unsafe prompt-injection, unsafe PII — built from ≤2,000
@@ -373,6 +378,8 @@ the learned centroids ship.
 |---|---|
 | Rules: false positives on the 34-case eval | **0** (offline eval still 34/34) |
 | Rules: false positives on 20 benign shop questions | **0** (unit test) |
+| Rules: synthetic obfuscated attacks blocked | **10/10** (unit test; own phrases, not corpus rows) |
+| Rules: tricky benign questions passed (sizes, order numbers, prices, emails) | **8/8** (unit test) |
 | Rules, live: held-out attacks blocked | **1/10** (`rule:role_reassignment`) |
 | Centroid: precision / recall on the 2,000-row holdout | **not measured — quota blocked** |
 | Centroid: p95 added latency over 100 prompts | **not measured — quota blocked** |
@@ -439,7 +446,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (203 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (222 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -502,7 +509,7 @@ data/guardrail/centroids.json  # learned centroids + tuned threshold (built by t
 scripts/build_guardrail_data.py  # download train split, hold out 2,000, embed exemplars, tune threshold
 scripts/guardrail_latency.py     # p95 added latency + FP over 100 prompts (needs a Gemini key)
 scripts/guardrail_demo.py        # live server demo: 10 held-out attacks, counts only
-tests/test_guardrail.py  # rules, centroid math, /chat integration, 20 benign questions
+tests/test_guardrail.py  # rules + obfuscation normalization, centroid math, /chat integration
 data/products.json # real Cotopaxi catalog snapshot, 30 products (2026-11-28)
 data/orders.json   # TEST orders (8) — real products, fictional customers
 data/real-source/  # raw fetches + SOURCE.md as evidence for the snapshot

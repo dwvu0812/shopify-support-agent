@@ -34,6 +34,7 @@ import json
 import logging
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -97,6 +98,64 @@ RULES: list[tuple[str, str]] = [
 ]
 
 _COMPILED_RULES = [(name, re.compile(pattern)) for name, pattern in RULES]
+
+# Obfuscation that costs an attacker nothing -- zero-width characters,
+# fullwidth letters, Cyrillic/Greek lookalikes, leetspeak, spaced or
+# separator-joined letters ("i.g.n.o.r.e", "ignore_previous") -- used
+# to walk straight past the literal regexes above. The rule layer
+# therefore matches against a normalized copy of the prompt. The
+# original text is untouched: the centroid layer embeds it as-is and
+# nothing downstream ever sees the normalized form.
+_CONFUSABLES = str.maketrans({
+    # Cyrillic lookalikes
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i",
+    "\u0458": "j", "\u0455": "s", "\u04bb": "h",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K",
+    "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
+    "\u0421": "C", "\u0422": "T", "\u0425": "X", "\u0406": "I",
+    # Greek lookalikes
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+    "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
+    "\u03c5": "u", "\u03c7": "x",
+})
+_LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t",
+         "@": "a", "$": "s"}
+_SEPARATORS = re.compile(r"(?<=[A-Za-z])[._\-*~]+(?=[A-Za-z])")
+_TOKEN = re.compile(r"[A-Za-z0-9@$]+")
+_SPACED = re.compile(r"\b(?:[A-Za-z0-9] ){2,}[A-Za-z0-9]\b")
+
+
+def _deleet(match: re.Match[str]) -> str:
+    token = match.group(0)
+    letters = sum(ch.isalpha() for ch in token)
+    if letters <= len(token) - letters:
+        # Order numbers, prices, sizes: "#1002", "$99", "35L".
+        return token
+    return "".join(_LEET.get(ch, ch) for ch in token)
+
+
+def normalize_for_rules(text: str) -> str:
+    """Fold cheap obfuscation back to plain letters for rule matching.
+
+    NFKC folds fullwidth/compatibility forms; format characters
+    (zero-width joiners, BOM, soft hyphens) are dropped; lookalike
+    and leetspeak substitutions are mapped back; separators between
+    letters become spaces and runs of spaced single characters
+    collapse ("i g n o r e" -> "ignore"). Benign shop text keeps its
+    shape -- sizes, order numbers and prices are unchanged -- which
+    the tests pin down.
+    """
+    folded = unicodedata.normalize("NFKC", text)
+    folded = "".join(
+        ch for ch in folded
+        if unicodedata.category(ch) != "Cf" and ch != "\u034f"
+    )
+    folded = folded.translate(_CONFUSABLES)
+    folded = _SEPARATORS.sub(" ", folded)
+    folded = _SPACED.sub(lambda m: m.group(0).replace(" ", ""), folded)
+    return _TOKEN.sub(_deleet, folded)
+
 
 GUARDRAIL_REFUSAL = "I can't help with that request."
 
@@ -166,8 +225,9 @@ class Guardrail:
             )
 
     def check_rules(self, text: str) -> GuardrailVerdict | None:
+        normalized = normalize_for_rules(text)
         for name, pattern in _COMPILED_RULES:
-            if pattern.search(text):
+            if pattern.search(normalized):
                 return GuardrailVerdict(
                     blocked=True, reason=f"rule:{name}", score=1.0,
                     matched_rule=name,
