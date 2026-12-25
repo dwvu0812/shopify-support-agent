@@ -103,7 +103,10 @@ def test_chat_order_lookup_needs_no_llm(monkeypatch):
     assert body["model"] == "order-lookup"
     assert body["order"]["id"] == "1002"
     assert body["order"]["status"] == "shipped"
-    assert body["order"]["total"] == 161.25  # real Cotopaxi prices
+    # Public order view: no customer name / total to harvest by
+    # walking sequential order ids (see OrderPublic).
+    assert "customer" not in body["order"]
+    assert "total" not in body["order"]
     assert "shipped" in body["answer"]
     assert "784512369014" in body["answer"]  # real tracking number, not invented
     assert body["citations"][0]["source"] == "orders/1002"
@@ -168,6 +171,18 @@ def test_get_order_endpoint(monkeypatch):
     assert resp.status_code == 200
     assert resp.json()["status"] == "shipped"
     assert client.get("/orders/9999").status_code == 404
+
+
+def test_get_order_endpoint_hides_customer_and_total(monkeypatch):
+    """Order ids are sequential and the endpoint is unauthenticated:
+    the response must not carry the customer name or order total,
+    or walking #1001, #1002, ... harvests who bought what."""
+    client = make_client(monkeypatch)
+    body = client.get("/orders/1002").json()
+    assert "customer" not in body
+    assert "total" not in body
+    assert body["status"] == "shipped"
+    assert body["tracking_number"]
 
 
 def test_get_order_endpoint_accepts_display_id_forms(monkeypatch):
@@ -630,7 +645,8 @@ def test_chat_order_lookup_uses_fresh_live_order(monkeypatch):
     body = client.post(
         "/chat", json={"question": "Where is my order #1001?"}
     ).json()
-    assert body["order"]["total"] == 749.95
+    assert body["order"]["id"] == "1001"
+    assert "total" not in body["order"]
     assert "is being prepared" in body["answer"]
 
 

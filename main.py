@@ -388,6 +388,31 @@ class OrderInfo(BaseModel):
     delivered_date: str | None = None
 
 
+class OrderPublic(BaseModel):
+    """What an unauthenticated caller may see about an order.
+
+    Order ids are sequential and guessable, and neither /orders nor
+    /chat verifies the caller owns the order -- so the public view
+    carries only what the customer asking "where is my order?" needs
+    (status, items, tracking, dates). The customer name and order
+    total stay internal: walking #1001, #1002, ... must not harvest
+    who bought what for how much.
+    """
+
+    id: str
+    status: str
+    items: list[OrderItem]
+    tracking_number: str | None = None
+    carrier: str | None = None
+    placed_date: str
+    estimated_delivery: str | None = None
+    delivered_date: str | None = None
+
+    @classmethod
+    def from_order(cls, order: "OrderInfo") -> "OrderPublic":
+        return cls(**order.model_dump(exclude={"customer", "total"}))
+
+
 class ProductCard(BaseModel):
     id: str
     name: str
@@ -506,7 +531,7 @@ class ChatResponse(BaseModel):
     # Set when a human should take over (see HandoffInfo); None on
     # normal answers and on guardrail blocks.
     handoff: HandoffInfo | None = None
-    order: OrderInfo | None = None
+    order: OrderPublic | None = None
     products: list[ProductCard] = []
 
 
@@ -2167,9 +2192,10 @@ def _normalize_order_id(order_id: str) -> str:
     return cleaned.lstrip("0") or "0"
 
 
-@app.get("/orders/{order_id}", response_model=OrderInfo)
+@app.get("/orders/{order_id}", response_model=OrderPublic)
 def get_order_endpoint(order_id: str):
-    """Look up one order by id. 404 when the order does not exist."""
+    """Look up one order by id (public view: no customer name or
+    total -- see OrderPublic). 404 when the order does not exist."""
     normalized = _normalize_order_id(order_id)
     order = get_order(normalized)
     if order is None:
@@ -2321,7 +2347,7 @@ def _chat_plan(
             ],
             model="order-lookup",
             retrieved=True,
-            order=order,
+            order=OrderPublic.from_order(order),
         )
 
     # 1b) Deterministic size / no-ship answers — same idea as order
