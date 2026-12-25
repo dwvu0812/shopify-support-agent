@@ -77,6 +77,7 @@ The ``widget/`` folder holds the embeddable Next.js chat widget.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import math
@@ -2633,7 +2634,14 @@ def admin_upload_doc(
     Re-indexing needs an embedding key (500 without one); a failed
     embed leaves the previous document and index untouched.
     """
-    if settings.admin_token and x_admin_token != settings.admin_token:
+    # Constant-time compare, on UTF-8 bytes: ``!=`` leaks how much of
+    # the token matched through response timing, and compare_digest
+    # on str raises TypeError for a non-ASCII header value (a 500
+    # where a wrong token should be a plain 401).
+    if settings.admin_token and not hmac.compare_digest(
+        (x_admin_token or "").encode("utf-8"),
+        settings.admin_token.encode("utf-8"),
+    ):
         raise HTTPException(status_code=401, detail="Invalid admin token")
 
     # Chunk and embed FIRST, before touching the file or the index.

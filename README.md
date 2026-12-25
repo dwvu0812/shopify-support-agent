@@ -73,7 +73,7 @@ The embeddable chat widget lives in `widget/` (Next.js). Deploy it
 | `POST /chat/stream` | SSE streaming twin of `/chat`, same guardrail/retrieval/refusal semantics (one shared plan builder, so they cannot drift): `token` events as the LLM generates (OpenAI/Gemini/Groq all stream for real; retries and provider fallback only before the first token), then one `done` event with the full `/chat` response plus `ttft_ms` and `stream_chunks`. Deterministic paths (order lookup, size/no-ship, handoff, threshold refusal) emit `done` only. A refusal is never streamed as answer text — tokens are held while the answer could still become exactly the "I don't know" sentence, so it arrives only as `refused: true` in `done`. A provider failure after the 200 has gone out arrives as an `error` event. Shares the `/chat` rate limit. |
 | `GET /orders/{order_id}` | One order by id: status, items, tracking, delivery dates. Deliberately no customer name or order total: ids are sequential and the endpoint is unauthenticated, so the public view (same one `/chat` returns as `order`) carries only what "where is my order?" needs. Accepts the display form customers copy (`#1002`, padded, leading zero) like the chat path; a non-numeric id 422s naming `order_id` instead of scanning the live store toward a misleading 404. 404 when unknown. |
 | `GET /products` | The catalog: name, price, availability (`in_stock`), variants. |
-| `POST /admin/docs` | Upload or replace a knowledge-base doc (`{"filename": "shipping.md", "content": "..."}`) and re-index it. Requires the `X-Admin-Token` header when `ADMIN_TOKEN` is set. Chunking/embedding run before the file or index is touched, so a failed embed (no key, provider error) leaves the previous doc and its chunks untouched instead of half-applying. |
+| `POST /admin/docs` | Upload or replace a knowledge-base doc (`{"filename": "shipping.md", "content": "..."}`) and re-index it. Requires the `X-Admin-Token` header when `ADMIN_TOKEN` is set (compared in constant time; a wrong token is a 401, never a 500). Chunking/embedding run before the file or index is touched, so a failed embed (no key, provider error) leaves the previous doc and its chunks untouched instead of half-applying. |
 
 Example `/chat` response for an order question:
 
@@ -446,7 +446,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (223 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (224 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total

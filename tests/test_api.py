@@ -328,6 +328,25 @@ def test_admin_upload_doc_requires_token_when_set(monkeypatch, tmp_path):
     main._retriever = None
 
 
+def test_admin_upload_doc_wrong_token_is_401_not_500(monkeypatch, tmp_path):
+    """A wrong token is a 401 however it is wrong: same length, a
+    correct prefix, or non-ASCII bytes in the header (compare_digest
+    on str raises TypeError there, which would surface as a 500)."""
+    monkeypatch.setattr(main.settings, "docs_dir", str(tmp_path))
+    monkeypatch.setattr(main.settings, "chroma_path", str(tmp_path / "chroma"))
+    monkeypatch.setattr(main.settings, "admin_token", "secret-token")
+    monkeypatch.setattr(main, "embed_text", lambda text: [1.0, 0.0, 0.0])
+    main._retriever = None
+    client = make_client(monkeypatch)
+    for wrong in ("secret-tokeX", "secret", "sécret-token"):
+        assert client.post(
+            "/admin/docs",
+            json={"filename": "a.md", "content": "hi"},
+            headers={"X-Admin-Token": wrong.encode("latin-1")},
+        ).status_code == 401, wrong
+    main._retriever = None
+
+
 class RecordingProvider(FakeProvider):
     """Fake LLM that keeps the system prompts it was given."""
 
