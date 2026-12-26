@@ -442,11 +442,11 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   `Cache-Control: no-store` + `X-Content-Type-Options: nosniff` +
   `Referrer-Policy: no-referrer` on every response incl. 413/429
   (order answers carry tracking numbers — no cache may store
-  them), CORS allow-list via env,
+  them), CORS allow-list via env (validated at startup — credentialed CORS, so `*` fails fast instead of breaking the widget silently),
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (224 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (235 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -492,7 +492,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
 | `GUARDRAIL_THRESHOLD` | (from file) | Override the tuned centroid threshold — must be finite (`nan`/`inf` would silently disable the centroid layer, so they fail at startup) |
 | `LLM_TIMEOUT_SECONDS` | `60` | LLM + embedding request timeout — must be finite and > 0 (`nan`/`inf` fail at startup instead of removing the bound) |
 | `LOG_LEVEL` | `INFO` | Log level |
-| `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed frontend origins |
+| `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed frontend origins — exact origins only (`https://shop.example.com`); `*`, paths, credentials and bad ports fail at startup naming the variable (credentialed CORS rejects `*` in browsers, so it used to boot and break the widget silently); a trailing slash is normalized |
 
 Notes: `gemini-2.5-flash-lite` is no longer available to new users (404);
 `gemini-3.8-flash` was temporarily overloaded (503) when tested on

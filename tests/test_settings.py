@@ -226,3 +226,53 @@ def test_guardrail_enabled_direct_non_bool_fails(value):
     # slip through and silently decide the guardrail state.
     with pytest.raises(TypeError, match="GUARDRAIL_ENABLED"):
         Settings(guardrail_enabled=value)
+
+
+# Credentialed CORS: browsers reject "*" + credentials, so
+# CORS_ORIGINS=* booted fine and broke the widget silently. Same
+# for origins copied from a browser bar (trailing slash is
+# normalized; a path or missing scheme can never equal an Origin
+# header, so those fail at startup naming CORS_ORIGINS).
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "*",
+        "shop.example.com",  # no scheme: never equals an Origin header
+        "https://shop.example.com/chat",  # path: Origin has none
+        "https://user:pass@shop.example.com",  # embedded credentials
+        "https://*.example.com",  # wildcard host is not an origin
+        "https://shop.example.com:abc",  # non-numeric port
+        "https://shop.example.com:99999",  # port out of range
+        "",
+    ],
+)
+def test_invalid_cors_origin_fails_at_startup(origin):
+    with pytest.raises(ValueError, match="CORS_ORIGINS"):
+        Settings(cors_origins=[origin])
+
+
+def test_cors_wildcard_env_fails_at_startup(monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "*")
+    with pytest.raises(ValueError, match="CORS_ORIGINS"):
+        Settings()
+
+
+def test_cors_trailing_slash_and_duplicates_normalized():
+    # The harmless copy-from-browser-bar forms are fixed, not
+    # rejected: one trailing slash, surrounding spaces, repeats.
+    parsed = Settings(
+        cors_origins=[
+            "https://shop.example.com/",
+            " https://shop.example.com ",
+            "http://localhost:3000",
+        ]
+    )
+    assert parsed.cors_origins == [
+        "https://shop.example.com",
+        "http://localhost:3000",
+    ]
+
+
+def test_empty_cors_origins_allowed():
+    # No CORS at all is a legitimate deployment (same-origin only).
+    assert Settings(cors_origins=[]).cors_origins == []
