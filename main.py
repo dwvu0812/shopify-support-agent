@@ -2155,26 +2155,41 @@ async def request_id_middleware(request: Request, call_next):
 
 _rate_lock = threading.Lock()
 _rate_hits: dict[str, list[float]] = {}
+# Separate bucket for GET /orders/{id}: that endpoint is
+# unauthenticated and order ids are sequential, so without a limit
+# anyone could enumerate orders (status, items, tracking) at line
+# speed -- and on a live store every miss scans up to 20 pages of
+# the Shopify Admin API, burning the shop's API quota. The chat
+# path to the same data was already limited; the direct endpoint
+# bypassed it entirely. Separate from the chat bucket so a customer
+# chatting does not lock themselves out of order lookup (or the
+# reverse); both share the RATE_LIMIT_PER_MINUTE knob.
+_order_rate_hits: dict[str, list[float]] = {}
 
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    if request.url.path not in ("/chat", "/chat/stream"):
+    path = request.url.path
+    if path in ("/chat", "/chat/stream"):
+        bucket = _rate_hits
+    elif path == "/orders" or path.startswith("/orders/"):
+        bucket = _order_rate_hits
+    else:
         return await call_next(request)
     client_ip = request.client.host if request.client else "unknown"
     now = time.monotonic()
     with _rate_lock:
         # Prune every stale IP, not just this client's: otherwise
-        # _rate_hits keeps one entry per IP ever seen and grows for
+        # the bucket keeps one entry per IP ever seen and grows for
         # the life of the process. The scan is bounded by the IPs
         # active in the last minute, which is the state we keep.
-        for ip in list(_rate_hits):
-            fresh = [t for t in _rate_hits[ip] if now - t < 60]
+        for ip in list(bucket):
+            fresh = [t for t in bucket[ip] if now - t < 60]
             if fresh:
-                _rate_hits[ip] = fresh
+                bucket[ip] = fresh
             else:
-                del _rate_hits[ip]
-        hits = _rate_hits.get(client_ip, [])
+                del bucket[ip]
+        hits = bucket.get(client_ip, [])
         if len(hits) >= settings.rate_limit_per_minute:
             # Honest Retry-After: seconds until the oldest hit leaves
             # the 60s window, not a flat 60 that overstates the wait
@@ -2190,7 +2205,7 @@ async def rate_limit_middleware(request: Request, call_next):
                 headers={"Retry-After": str(retry_after)},
             )
         hits.append(now)
-        _rate_hits[client_ip] = hits
+        bucket[client_ip] = hits
     return await call_next(request)
 
 

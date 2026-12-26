@@ -27,8 +27,12 @@ def _seed_data_and_limit(monkeypatch):
     monkeypatch.setattr(main.settings, "data_dir", str(ROOT / "data"))
     monkeypatch.setattr(main.settings, "rate_limit_per_minute", 3)
     main._shop_data.clear()
+    main._rate_hits.clear()
+    main._order_rate_hits.clear()
     yield
     main._shop_data.clear()
+    main._rate_hits.clear()
+    main._order_rate_hits.clear()
 
 
 def test_retry_after_reflects_oldest_hit_age():
@@ -72,3 +76,39 @@ def test_limit_still_blocks_at_the_cap():
     assert resp.status_code == 429
     # All hits are fresh, so the wait really is close to a minute.
     assert 55 <= int(resp.headers["Retry-After"]) <= 60
+
+
+def test_order_lookup_is_rate_limited_too():
+    # GET /orders/{id} is unauthenticated with sequential ids: it
+    # used to bypass the limiter entirely, so orders (and, on a
+    # live store, 20-page Admin API scans per miss) could be
+    # enumerated at line speed.
+    client = TestClient(app)
+    for _ in range(3):
+        assert client.get("/orders/1002").status_code == 200
+    resp = client.get("/orders/1003")
+    assert resp.status_code == 429
+    assert 55 <= int(resp.headers["Retry-After"]) <= 60
+
+
+def test_order_and_chat_buckets_are_independent():
+    # Exhausting one budget must not lock the customer out of the
+    # other: chatting is not order enumeration and vice versa.
+    client = TestClient(app)
+    for _ in range(3):
+        assert client.get("/orders/1002").status_code == 200
+    assert client.get("/orders/1002").status_code == 429
+    assert client.post("/chat", json=ORDER_QUESTION).status_code == 200
+    main._order_rate_hits.clear()
+    for _ in range(2):
+        assert client.post("/chat", json=ORDER_QUESTION).status_code == 200
+    assert client.post("/chat", json=ORDER_QUESTION).status_code == 429
+    assert client.get("/orders/1002").status_code == 200
+
+
+def test_order_bucket_prunes_stale_ips():
+    now = time.monotonic()
+    main._order_rate_hits["203.0.113.1"] = [now - 3600]
+    resp = TestClient(app).get("/orders/1002")
+    assert resp.status_code == 200
+    assert list(main._order_rate_hits) == [CLIENT_IP]

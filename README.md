@@ -71,7 +71,7 @@ The embeddable chat widget lives in `widget/` (Next.js). Deploy it
 | `GET /ready` | Readiness: is an LLM configured, is retrieval available? |
 | `POST /chat {"question": "...", "history": [...]}` | Answers in English. Returns `answer`, `citations`, `model`, `retrieved`, `refused` (true when the agent declined — guardrail block, below-threshold retrieval, or no coverage; refusals carry no citations/products), plus `handoff` (escalation packet `{reason, summary, conversation}` when a human should take over — customer asked for a person, low-confidence refusal, or order not found; never on guardrail blocks), `order` (when the question is about an order) and `products` (product cards when the answer cites a product). Optional `history` (≤10 `{"role": "user"\|"assistant", "content": "..."}` turns) makes follow-ups work: "What sizes does it come in?" resolves "it" from the prior user turn for retrieval, catalog matching and the prompt. History is client-supplied and untrusted — prior user turns pass the same guardrail, and the prompt labels history as context only, never a source of shop facts. |
 | `POST /chat/stream` | SSE streaming twin of `/chat`, same guardrail/retrieval/refusal semantics (one shared plan builder, so they cannot drift): `token` events as the LLM generates (OpenAI/Gemini/Groq all stream for real; retries and provider fallback only before the first token), then one `done` event with the full `/chat` response plus `ttft_ms` and `stream_chunks`. Deterministic paths (order lookup, size/no-ship, handoff, threshold refusal) emit `done` only. A refusal is never streamed as answer text — tokens are held while the answer could still become exactly the "I don't know" sentence, so it arrives only as `refused: true` in `done`. A provider failure after the 200 has gone out arrives as an `error` event. Shares the `/chat` rate limit. |
-| `GET /orders/{order_id}` | One order by id: status, items, tracking, delivery dates. Deliberately no customer name or order total: ids are sequential and the endpoint is unauthenticated, so the public view (same one `/chat` returns as `order`) carries only what "where is my order?" needs. Accepts the display form customers copy (`#1002`, padded, leading zero) like the chat path; a non-numeric id 422s naming `order_id` instead of scanning the live store toward a misleading 404. 404 when unknown. |
+| `GET /orders/{order_id}` | One order by id: status, items, tracking, delivery dates. Deliberately no customer name or order total: ids are sequential and the endpoint is unauthenticated, so the public view (same one `/chat` returns as `order`) carries only what "where is my order?" needs. Accepts the display form customers copy (`#1002`, padded, leading zero) like the chat path; a non-numeric id 422s naming `order_id` instead of scanning the live store toward a misleading 404. 404 when unknown. Rate-limited per IP (own bucket, same `RATE_LIMIT_PER_MINUTE` knob) so sequential ids cannot be enumerated at line speed. |
 | `GET /products` | The catalog: name, price, availability (`in_stock`), variants. |
 | `POST /admin/docs` | Upload or replace a knowledge-base doc (`{"filename": "shipping.md", "content": "..."}`) and re-index it. Requires the `X-Admin-Token` header when `ADMIN_TOKEN` is set (compared in constant time; a wrong token is a 401, never a 500). Chunking/embedding run before the file or index is touched, so a failed embed (no key, provider error) leaves the previous doc and its chunks untouched instead of half-applying. |
 
@@ -446,7 +446,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (235 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (238 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
@@ -486,7 +486,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
 | `ADMIN_TOKEN` | — | If set, `/admin/docs` requires `X-Admin-Token` |
 | `RETRIEVAL_TOP_K` | `3` | Chunks retrieved per question |
 | `MAX_QUESTION_LENGTH` | `2000` | Max chars per message — question and each history turn; raisable up to a 100,000 hard ceiling — non-positive caps/rate-limit/timeout/top-k fail at startup instead of rejecting every request |
-| `RATE_LIMIT_PER_MINUTE` | `60` | Per-IP limit on `/chat` |
+| `RATE_LIMIT_PER_MINUTE` | `60` | Per-IP limit on `/chat` + `/chat/stream`, and separately on `GET /orders/{id}` (unauthenticated, sequential ids — enumeration and live-store scan quota) |
 | `GUARDRAIL_ENABLED` | `1` | Boolean (`1/0`, `true/false`, `yes/no`, `on/off`); a false value disables the guardrail (centroid + rules), anything else fails at startup naming the variable |
 | `GUARDRAIL_CENTROIDS_PATH` | `data/guardrail/centroids.json` | Learned centroids + tuned threshold |
 | `GUARDRAIL_THRESHOLD` | (from file) | Override the tuned centroid threshold — must be finite (`nan`/`inf` would silently disable the centroid layer, so they fail at startup) |
@@ -524,7 +524,7 @@ tests/test_hybrid_retrieval.py  # BM25 ranking, RRF fusion, relevance threshold
 tests/test_ingest.py  # chunking + catalog-shape tests
 tests/test_shopify_admin.py  # Admin API client tests (MockTransport)
 tests/test_streaming.py  # /chat/stream SSE contract: tokens, refusal hold, fallback
-tests/test_rate_limit.py # honest Retry-After, stale-IP pruning, window expiry
+tests/test_rate_limit.py # honest Retry-After, stale-IP pruning, window expiry, /orders bucket
 tests/test_bench.py     # bench percentile/summary + paths stay deterministic
 tests/test_settings.py  # MAX_QUESTION_LENGTH raise/lower + startup validation
 widget/            # Next.js embeddable chat widget + one-tag embed.js (next build + tsc clean)
