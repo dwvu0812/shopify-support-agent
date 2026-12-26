@@ -1,4 +1,4 @@
-"""Rate-limit middleware: honest Retry-After, bounded state.
+"""Rate-limit middleware: honest Retry-After, bounded state, proxy IP.
 
 The limiter used to answer every 429 with a flat ``Retry-After: 60``
 even when the oldest hit was about to leave the window, and it kept
@@ -112,3 +112,88 @@ def test_order_bucket_prunes_stale_ips():
     resp = TestClient(app).get("/orders/1002")
     assert resp.status_code == 200
     assert list(main._order_rate_hits) == [CLIENT_IP]
+
+
+def test_forwarded_for_ignored_by_default(monkeypatch):
+    # Directly exposed, X-Forwarded-For is client-supplied text:
+    # varying it must not mint a fresh bucket per request.
+    monkeypatch.setattr(main.settings, "trust_proxy_headers", False)
+    client = TestClient(app)
+    for i in range(3):
+        resp = client.post(
+            "/chat",
+            json=ORDER_QUESTION,
+            headers={"X-Forwarded-For": f"10.0.0.{i}"},
+        )
+        assert resp.status_code == 200
+    resp = client.post(
+        "/chat",
+        json=ORDER_QUESTION,
+        headers={"X-Forwarded-For": "10.0.0.99"},
+    )
+    assert resp.status_code == 429
+
+
+def test_trusted_proxy_buckets_by_rightmost_forwarded_ip(monkeypatch):
+    # Behind one proxy hop the TCP peer is the proxy, so without
+    # this every customer shared one bucket. The rightmost entry is
+    # the address the proxy saw; a spoofed prefix left of it is
+    # ignored. Both buckets (chat and /orders) key the same way.
+    monkeypatch.setattr(main.settings, "trust_proxy_headers", True)
+    client = TestClient(app)
+    for i in range(3):
+        resp = client.post(
+            "/chat",
+            json=ORDER_QUESTION,
+            headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7"},
+        )
+        assert resp.status_code == 200
+    # Same real client, new spoofed prefix: still limited.
+    resp = client.post(
+        "/chat",
+        json=ORDER_QUESTION,
+        headers={"X-Forwarded-For": "10.9.9.9, 203.0.113.7"},
+    )
+    assert resp.status_code == 429
+    # A different real client behind the same proxy is not.
+    resp = client.post(
+        "/chat",
+        json=ORDER_QUESTION,
+        headers={"X-Forwarded-For": "203.0.113.8"},
+    )
+    assert resp.status_code == 200
+    # The /orders bucket keys per forwarded IP too: exhausting
+    # 203.0.113.7 there does not throttle 203.0.113.8.
+    for _ in range(3):
+        resp = client.get(
+            "/orders/1002", headers={"X-Forwarded-For": "203.0.113.7"}
+        )
+        assert resp.status_code == 200
+    resp = client.get(
+        "/orders/1002", headers={"X-Forwarded-For": "203.0.113.7"}
+    )
+    assert resp.status_code == 429
+    resp = client.get(
+        "/orders/1002", headers={"X-Forwarded-For": "203.0.113.8"}
+    )
+    assert resp.status_code == 200
+
+
+def test_trusted_proxy_malformed_forwarded_falls_back_to_peer(monkeypatch):
+    # Garbage in the header must not become its own bucket (that
+    # would be a fresh allowance per distinct garbage string).
+    monkeypatch.setattr(main.settings, "trust_proxy_headers", True)
+    client = TestClient(app)
+    for i in range(3):
+        resp = client.post(
+            "/chat",
+            json=ORDER_QUESTION,
+            headers={"X-Forwarded-For": f"not-an-ip-{i}"},
+        )
+        assert resp.status_code == 200
+    resp = client.post(
+        "/chat",
+        json=ORDER_QUESTION,
+        headers={"X-Forwarded-For": "still-not-an-ip"},
+    )
+    assert resp.status_code == 429

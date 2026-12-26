@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import math
@@ -247,6 +248,14 @@ class Settings:
     rate_limit_per_minute: int = field(
         default_factory=lambda: int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
     )
+    # Off by default: X-Forwarded-For is client-supplied text, and
+    # trusting it on a directly exposed port lets anyone mint a fresh
+    # rate-limit bucket per request. Turn it on only behind exactly
+    # one proxy hop that appends/sets the header (the usual PaaS
+    # shape: Render, HF Spaces, one nginx) -- see _client_ip.
+    trust_proxy_headers: bool = field(
+        default_factory=lambda: _env_bool("TRUST_PROXY_HEADERS", False)
+    )
     llm_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
     )
@@ -329,6 +338,15 @@ class Settings:
             raise TypeError(
                 "GUARDRAIL_ENABLED must be a boolean, "
                 f"got {self.guardrail_enabled!r}"
+            )
+        # Same trap, worse failure mode: Settings(
+        # trust_proxy_headers="false") is truthy, so X-Forwarded-For
+        # spoofing would open on a directly exposed port while the
+        # operator believes it is off.
+        if not isinstance(self.trust_proxy_headers, bool):
+            raise TypeError(
+                "TRUST_PROXY_HEADERS must be a boolean, "
+                f"got {self.trust_proxy_headers!r}"
             )
         # CORS is credentialed (allow_credentials=True below), so a
         # wildcard origin is never valid here: browsers reject
@@ -2167,6 +2185,36 @@ _rate_hits: dict[str, list[float]] = {}
 _order_rate_hits: dict[str, list[float]] = {}
 
 
+def _client_ip(request: Request) -> str:
+    """The rate-limit bucket key for this request.
+
+    Directly exposed, that is the TCP peer. Behind a proxy (the
+    normal deploy: Render, HF Spaces, nginx) the peer is the proxy,
+    so every customer shared one bucket in both the chat and the
+    order-lookup limiter -- one spammer locked out the whole shop,
+    and the /orders enumeration limit throttled everyone together
+    instead of the enumerator. With TRUST_PROXY_HEADERS on, the key
+    is the RIGHTMOST X-Forwarded-For entry: the address the nearest
+    proxy actually saw. Entries to its left are whatever the client
+    claimed and are ignored, so a spoofed prefix cannot mint fresh
+    buckets. That assumes exactly one proxy hop; with more, the
+    rightmost entry is the last proxy and users share a bucket
+    again -- degraded, never spoofable. A malformed entry falls
+    back to the TCP peer instead of becoming its own bucket.
+    (vietnamese-rag-chatbot closed this earlier today; this repo's
+    two buckets still keyed on the peer.)
+    """
+    peer = request.client.host if request.client else "unknown"
+    if not settings.trust_proxy_headers:
+        return peer
+    forwarded = request.headers.get("x-forwarded-for", "")
+    candidate = forwarded.rsplit(",", 1)[-1].strip()
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return peer
+
+
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     path = request.url.path
@@ -2176,7 +2224,7 @@ async def rate_limit_middleware(request: Request, call_next):
         bucket = _order_rate_hits
     else:
         return await call_next(request)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
     now = time.monotonic()
     with _rate_lock:
         # Prune every stale IP, not just this client's: otherwise
