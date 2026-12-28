@@ -310,6 +310,56 @@ def test_admin_upload_doc_rejects_bad_filename(monkeypatch, tmp_path):
     ).status_code == 422
 
 
+def test_admin_upload_doc_rejects_blank_content_and_keeps_old_doc(
+    monkeypatch, tmp_path
+):
+    """Blank content chunks to zero chunks: without the 422 the
+    handler overwrote the previous doc and deleted its indexed
+    chunks before collection.add([]) could fail."""
+    monkeypatch.setattr(main.settings, "docs_dir", str(tmp_path))
+    monkeypatch.setattr(main.settings, "admin_token", None)
+    (tmp_path / "policy.md").write_text("Free returns within 30 days.")
+    client = make_client(monkeypatch)
+    for blank in ("", "   ", "\n\n\t"):
+        resp = client.post(
+            "/admin/docs", json={"filename": "policy.md", "content": blank}
+        )
+        assert resp.status_code == 422, repr(blank)
+    assert (tmp_path / "policy.md").read_text() == "Free returns within 30 days."
+
+
+def test_admin_upload_doc_rejects_oversized_content(monkeypatch, tmp_path):
+    """Content is embedded chunk by chunk, so size is embed cost:
+    over the cap 422s before any embed call or file write."""
+    monkeypatch.setattr(main.settings, "docs_dir", str(tmp_path))
+    monkeypatch.setattr(main.settings, "admin_token", None)
+    embeds = []
+    monkeypatch.setattr(main, "embed_text", lambda text: embeds.append(text))
+    client = make_client(monkeypatch)
+    resp = client.post(
+        "/admin/docs",
+        json={
+            "filename": "big.md",
+            "content": "x" * (main.MAX_ADMIN_DOC_CHARS + 1),
+        },
+    )
+    assert resp.status_code == 422
+    assert embeds == []
+    assert not (tmp_path / "big.md").exists()
+
+
+def test_admin_upload_doc_rejects_overlong_filename(monkeypatch, tmp_path):
+    """A >255-byte name used to embed fine, then 500 in write_text
+    (ENAMETOOLONG) with the embed cost already spent."""
+    monkeypatch.setattr(main.settings, "docs_dir", str(tmp_path))
+    client = make_client(monkeypatch)
+    resp = client.post(
+        "/admin/docs",
+        json={"filename": "a" * 200 + ".md", "content": "hi"},
+    )
+    assert resp.status_code == 422
+
+
 def test_admin_upload_doc_requires_token_when_set(monkeypatch, tmp_path):
     monkeypatch.setattr(main.settings, "docs_dir", str(tmp_path))
     monkeypatch.setattr(main.settings, "chroma_path", str(tmp_path / "chroma"))

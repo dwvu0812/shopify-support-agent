@@ -624,14 +624,36 @@ class ReadyResponse(BaseModel):
     retrieval_available: bool
 
 
+# An uploaded doc is embedded chunk by chunk (~600 chars per embed
+# call), so its size is an embed-cost and memory bound, not just a
+# storage one. 100k chars is >5x the largest shipped doc
+# (docs/products.md, ~19k) -- generous for a policy page, finite
+# for a runaway or hostile upload. Blank content is rejected for a
+# sharper reason: it chunks to zero chunks, and the handler would
+# overwrite the previous doc and delete its indexed chunks before
+# collection.add([]) could fail -- a typo'd empty upload wiping a
+# live policy page instead of a 422.
+MAX_ADMIN_DOC_CHARS = 100_000
+
+
 class AdminDocRequest(BaseModel):
     # Same strictness as the chat bodies: an unsupported field (say a
     # "replace": true the endpoint does not implement) must 422
     # instead of being accepted and silently ignored.
     model_config = ConfigDict(extra="forbid")
 
-    filename: str
-    content: str
+    # Bounded like content: a >255-byte name passes the .md check,
+    # embeds fine, then dies as a 500 in write_text (ENAMETOOLONG)
+    # after the embed cost is already spent.
+    filename: str = Field(max_length=128)
+    content: str = Field(max_length=MAX_ADMIN_DOC_CHARS)
+
+    @field_validator("content")
+    @classmethod
+    def content_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("content must not be blank")
+        return value
 
     @field_validator("filename")
     @classmethod

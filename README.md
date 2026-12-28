@@ -406,7 +406,11 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   whitespace-only questions rejected (422 even without a key), and strict
   request bodies (`extra="forbid"` on chat, history turns and admin docs):
   a misspelled `histroy` 422s naming the field instead of silently
-  dropping the conversation the client meant to send.
+  dropping the conversation the client meant to send. Admin doc
+  uploads likewise 422 before any embed call on blank content
+  (it chunks to zero and would wipe the previous doc plus its
+  indexed chunks), content over 100k chars (embed-cost bound),
+  and overlong filenames.
 - **Provider abstraction + switching:** one `LLMProvider` interface,
   OpenAI (`gpt-4o-mini`), Gemini (`gemini-3.5-flash-lite`, REST via
   `urllib`, no extra SDK) and Groq (`openai/gpt-oss-120b`, OpenAI-compatible
@@ -449,7 +453,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (250 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (253 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total
