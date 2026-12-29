@@ -197,3 +197,68 @@ def test_trusted_proxy_malformed_forwarded_falls_back_to_peer(monkeypatch):
         headers={"X-Forwarded-For": "still-not-an-ip"},
     )
     assert resp.status_code == 429
+
+
+PREFLIGHT_HEADERS = {
+    "Origin": "http://localhost:3000",
+    "Access-Control-Request-Method": "POST",
+}
+
+
+def test_cors_preflight_does_not_burn_chat_quota():
+    # The limiter wraps CORS and filtered by path only, so the
+    # browser's OPTIONS preflight counted as a chat hit: every
+    # widget message cost two hits (effective limit halved), and
+    # once limited the preflight itself got a CORS-less 429 that
+    # surfaces in the browser as a CORS error, hiding Retry-After.
+    client = TestClient(app)
+    for _ in range(5):
+        resp = client.options("/chat", headers=PREFLIGHT_HEADERS)
+        assert resp.status_code == 200
+        assert (
+            resp.headers["access-control-allow-origin"]
+            == "http://localhost:3000"
+        )
+    assert main._rate_hits == {}
+    for _ in range(3):
+        assert client.post("/chat", json=ORDER_QUESTION).status_code == 200
+    assert client.post("/chat", json=ORDER_QUESTION).status_code == 429
+    # Even with the bucket exhausted, preflight still succeeds so
+    # the browser can read the real 429 (and its Retry-After).
+    resp = client.options("/chat", headers=PREFLIGHT_HEADERS)
+    assert resp.status_code == 200
+    assert "access-control-allow-origin" in resp.headers
+
+
+def test_wrong_method_chat_requests_do_not_burn_quota():
+    # GET on the POST-only chat paths is a 405 that does no work;
+    # it used to consume the same quota as a real chat request.
+    client = TestClient(app)
+    for _ in range(5):
+        assert client.get("/chat").status_code == 405
+        assert client.get("/chat/stream").status_code == 405
+    assert main._rate_hits == {}
+    assert client.post("/chat", json=ORDER_QUESTION).status_code == 200
+
+
+def test_wrong_method_order_requests_do_not_burn_quota_but_head_counts():
+    # POST /orders/{id} is a 405 and preflight does no lookup, so
+    # neither burns the enumeration budget. HEAD still runs the
+    # lookup (and the live-store scan behind it), so it counts
+    # exactly like GET.
+    client = TestClient(app)
+    for _ in range(5):
+        assert client.post("/orders/1002").status_code == 405
+    resp = client.options(
+        "/orders/1002",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert resp.status_code == 200
+    assert main._order_rate_hits == {}
+    assert client.get("/orders/1002").status_code == 200
+    assert client.get("/orders/1002").status_code == 200
+    assert client.head("/orders/1002").status_code == 200
+    assert client.get("/orders/1002").status_code == 429

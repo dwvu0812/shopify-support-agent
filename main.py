@@ -2274,9 +2274,20 @@ def _client_ip(request: Request) -> str:
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     path = request.url.path
-    if path in ("/chat", "/chat/stream"):
+    # Only the method that does the work counts. This middleware
+    # wraps CORS, so a path-only filter also counted the browser's
+    # OPTIONS preflight: every widget chat cost two hits (effective
+    # limit halved), and once limited, the preflight itself got a
+    # CORS-less 429 that the browser surfaces as a CORS error,
+    # hiding the honest Retry-After. Wrong-method requests (GET
+    # /chat, POST /orders/{id}) likewise burned quota on a 405.
+    # HEAD /orders/{id} still runs the lookup (and, on a live
+    # store, the Admin API scan), so it counts with GET.
+    if request.method == "POST" and path in ("/chat", "/chat/stream"):
         bucket = _rate_hits
-    elif path == "/orders" or path.startswith("/orders/"):
+    elif request.method in ("GET", "HEAD") and (
+        path == "/orders" or path.startswith("/orders/")
+    ):
         bucket = _order_rate_hits
     else:
         return await call_next(request)
