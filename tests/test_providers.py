@@ -263,6 +263,30 @@ def test_generate_with_fallback_raises_last_error_when_all_fail():
     assert excinfo.value.headers["Retry-After"] == "60"
 
 
+class _Empty:
+    name = "gemini:gemini-3.5-flash-lite"
+
+    def generate(self, system_prompt: str, question: str) -> str:
+        return "  \n"
+
+
+def test_generate_with_fallback_tries_next_on_empty_answer():
+    # A safety-blocked candidate / null content collapses to "" with
+    # no HTTP error; that is a provider failure, not a cited 200.
+    answer, name = generate_with_fallback(
+        [_Empty(), _GroqOk()], "system", "question"
+    )
+    assert answer == "Groq answer"
+    assert name == "groq:openai/gpt-oss-120b"
+
+
+def test_generate_with_fallback_empty_from_all_providers_is_502():
+    with pytest.raises(HTTPException) as excinfo:
+        generate_with_fallback([_Empty()], "system", "question")
+    assert excinfo.value.status_code == 502
+    assert "empty answer" in excinfo.value.detail
+
+
 def test_generate_with_fallback_does_not_retry_non_retryable():
     with pytest.raises(HTTPException) as excinfo:
         generate_with_fallback([_Failing400(), _GroqOk()], "system", "question")

@@ -194,6 +194,34 @@ def test_stream_fallback_before_first_token():
     assert tokens == [("ok", "fake:stream")]
 
 
+def test_stream_whitespace_only_falls_back_to_next_provider():
+    # Whitespace tokens are held as a possible refusal prefix, so a
+    # provider that streams only whitespace has committed nothing and
+    # the next provider may still answer.
+    empty = StreamingProvider([" ", "\n"])
+    good = StreamingProvider(["Free shipping."])
+    tokens = list(
+        main.stream_with_fallback([empty, good], "sys", "q")
+    )
+    assert tokens[-1] == ("Free shipping.", "fake:stream")
+
+
+def test_stream_empty_answer_is_error_event_not_cited_done(monkeypatch):
+    client = make_client(
+        monkeypatch,
+        provider=StreamingProvider(["  "]),
+        chunks=[CHUNK],
+    )
+    resp = client.post(
+        "/chat/stream", json={"question": "Is shipping free?"}
+    )
+    assert resp.status_code == 200  # 200 already sent; error is an event
+    events = parse_sse(resp.text)
+    assert [e for e, _ in events] == ["error"]
+    assert events[0][1]["status"] == 502
+    assert "empty answer" in events[0][1]["detail"]
+
+
 def test_stream_mid_stream_failure_is_error_event(monkeypatch):
     class DiesMidway:
         name = "fake:flaky"

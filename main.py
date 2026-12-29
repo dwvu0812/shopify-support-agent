@@ -721,6 +721,27 @@ def _is_retryable_http_error(exc: HTTPException) -> bool:
     return exc.status_code == 503
 
 
+def _empty_answer_failure(provider_name: str) -> HTTPException:
+    """A provider that returned no text at all.
+
+    Every provider can produce this without an HTTP error: a Gemini
+    safety-blocked candidate carries no content parts, an OpenAI or
+    Groq completion can carry null/empty content. Collapsing that to
+    "" used to return a 200 with citations attached to no answer and
+    refused=false -- the client could not tell "the model said
+    nothing" from a real reply, and it is not a grounded refusal
+    either (the model never said the documents do not cover the
+    question), so it must not borrow refused=true. It is a provider
+    failure, and a retryable one: another provider may well answer.
+    """
+    exc = HTTPException(
+        status_code=502,
+        detail=f"LLM provider returned an empty answer: {provider_name}",
+    )
+    exc._retryable = True  # type: ignore[attr-defined]
+    return exc
+
+
 class OpenAIProvider:
     name = f"openai:{settings.openai_model}"
 
@@ -1138,7 +1159,10 @@ def generate_with_fallback(
     last_exc: HTTPException | None = None
     for index, provider in enumerate(providers):
         try:
-            return provider.generate(system_prompt, question), provider.name
+            answer = provider.generate(system_prompt, question)
+            if not answer.strip():
+                raise _empty_answer_failure(provider.name)
+            return answer, provider.name
         except HTTPException as exc:
             last_exc = exc
             if index < len(providers) - 1 and _is_retryable_http_error(exc):
@@ -1185,11 +1209,21 @@ def stream_with_fallback(
     """
     last_exc: HTTPException | None = None
     for index, provider in enumerate(providers):
+        # Only a non-whitespace token commits the answer to this
+        # provider: leading whitespace is held by the endpoint as a
+        # possible refusal prefix and never reaches the client as
+        # answer text, so falling back after it duplicates nothing.
         emitted = False
         try:
             for token in _provider_tokens(provider, system_prompt, question):
-                emitted = True
+                if token.strip():
+                    emitted = True
                 yield token, provider.name
+            if not emitted:
+                # The stream ended having said nothing -- same empty
+                # answer as /chat, so fall through / fail the same way
+                # instead of a done event citing documents for "".
+                raise _empty_answer_failure(provider.name)
             return
         except HTTPException as exc:
             last_exc = exc
@@ -2645,6 +2679,10 @@ def _chat_plan(
 def _final_response(
     payload: ChatRequest, plan: _ChatPlan, answer: str, answered_by: str
 ) -> ChatResponse:
+    # Backstop: generate/stream fallback already reject an empty
+    # answer, but no caller may turn "" into a cited 200.
+    if not answer.strip():
+        raise _empty_answer_failure(answered_by)
     # The LLM backstop refusal: it passed the relevance threshold but
     # the chunks still do not cover the question. Report it
     # structurally and drop the citations/products — citing documents
@@ -2755,9 +2793,18 @@ def chat_stream(
             )
             return
         logger.info("llm streamed provider=%s", answered_by)
-        done = _final_response(
-            payload, plan, answer, answered_by
-        ).model_dump()
+        try:
+            done = _final_response(
+                payload, plan, answer, answered_by
+            ).model_dump()
+        except HTTPException as exc:
+            # The 200 headers are already sent, so a failure building
+            # the final response is an SSE error event, not a 502.
+            yield (
+                "event: error\n"
+                f"data: {json.dumps({'detail': str(exc.detail), 'status': exc.status_code})}\n\n"
+            )
+            return
         done["ttft_ms"] = ttft_ms
         done["stream_chunks"] = emitted
         yield f"event: done\ndata: {json.dumps(done)}\n\n"
