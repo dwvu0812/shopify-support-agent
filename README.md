@@ -221,7 +221,9 @@ and `data/real-source/` for the raw fetches as evidence.
   when the cap is hit) instead of reading older orders as not found.
   Products are cached with a 5-minute TTL and refreshed on the next
   request after it expires; a failed refresh keeps the previous
-  catalog. Any live fetch failure falls back to the local snapshot —
+  catalog and is negative-cached for 60s, so a store outage does not
+  make every request pay the Admin API timeout before serving stale
+  data. Any live fetch failure falls back to the local snapshot —
   but a live "not found" is definitive: the snapshot's test orders
   are from a different store and are never served as real orders.
 - **Deterministic doc answers:** size questions with a chest/bust
@@ -454,7 +456,7 @@ the quota to reset, rerun `python scripts/build_guardrail_data.py`
   generic 500 handler that
   never leaks a stack trace, `.env` and `chroma_db/` git-ignored.
   Set `ADMIN_TOKEN` in production so `/admin/docs` requires a token.
-- **Tests + CI:** `pytest` suite (260 tests) with fake LLM provider and
+- **Tests + CI:** `pytest` suite (261 tests) with fake LLM provider and
   fake retriever (no key, no Chroma needed), plus Admin API client tests
   using `httpx.MockTransport` (no real network) incl. edge cases
   (no-variants product, non-numeric price, 429, 404 order, total

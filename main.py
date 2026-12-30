@@ -1681,8 +1681,14 @@ def check_guardrail(question: str, embed_fn="auto") -> GuardrailVerdict | None:
 # restart); orders are always fetched live per request (see get_order).
 # Tests reset these alongside _shop_data.
 _LIVE_PRODUCTS_TTL_SECONDS = 300
+# A failed refresh is negative-cached for this long: without it, once
+# the TTL expires during a Shopify outage every request retries the
+# Admin API synchronously and pays its timeout before serving the
+# stale catalog it was going to serve anyway.
+_LIVE_PRODUCTS_RETRY_SECONDS = 60
 _live_products: list[dict[str, Any]] | None = None
 _live_products_at: float = 0.0
+_live_products_failed_at: float = 0.0
 
 _shop_data: dict[str, Any] = {}
 
@@ -1697,16 +1703,23 @@ def _refresh_live_products() -> None:
     """Re-fetch live products when the 5-minute TTL expired. Best
     effort: any failure keeps the previous products (and logs it) —
     a stale catalog is better than a downed API."""
-    global _live_products, _live_products_at
+    global _live_products, _live_products_at, _live_products_failed_at
     if not (settings.shop_url and settings.shopify_admin_token):
         return
-    if _live_products_at and time.monotonic() - _live_products_at < _LIVE_PRODUCTS_TTL_SECONDS:
+    now = time.monotonic()
+    if _live_products_at and now - _live_products_at < _LIVE_PRODUCTS_TTL_SECONDS:
+        return
+    if (
+        _live_products_failed_at
+        and now - _live_products_failed_at < _LIVE_PRODUCTS_RETRY_SECONDS
+    ):
         return
     try:
         from app.shopify_admin import get_client_from_env
 
         products = get_client_from_env().list_products()
     except Exception:
+        _live_products_failed_at = now
         logger.warning(
             "shop data: live product refresh failed, keeping cached products",
             exc_info=True,
@@ -1714,6 +1727,7 @@ def _refresh_live_products() -> None:
         return
     _live_products = products
     _live_products_at = time.monotonic()
+    _live_products_failed_at = 0.0
     _shop_data["products"] = products
     logger.info("shop data: live products refreshed (%d products)", len(products))
 

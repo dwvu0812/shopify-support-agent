@@ -19,6 +19,7 @@ def _no_live_shopify(monkeypatch):
     monkeypatch.setattr(main.settings, "shopify_admin_token", None)
     main._live_products = None
     main._live_products_at = 0.0
+    main._live_products_failed_at = 0.0
     # TestClient calls all come from one IP, so the 60 req/min /chat
     # rate limit trips mid-suite once enough chat tests exist (the
     # multi-turn tests pushed it over). Reset per test; the limiter

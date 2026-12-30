@@ -743,6 +743,41 @@ def test_products_ttl_refresh(monkeypatch):
     assert [p["name"] for p in load_shop_data()["products"]] == ["B"]
 
 
+def test_failed_products_refresh_is_negative_cached(monkeypatch):
+    """During a store outage, requests must not each retry the Admin
+    API synchronously: one failed refresh suppresses retries for
+    _LIVE_PRODUCTS_RETRY_SECONDS, then the next call tries again."""
+    prod_a = [{"id": "1", "name": "A", "price": 10.0, "in_stock": True, "variants": []}]
+    prod_b = [{"id": "2", "name": "B", "price": 20.0, "in_stock": True, "variants": []}]
+    fake = _LiveFakeClient(products=prod_a, orders=[])
+    _live_creds(monkeypatch)
+    monkeypatch.setattr(
+        "app.shopify_admin.get_client_from_env", lambda: fake
+    )
+    assert [p["name"] for p in load_shop_data()["products"]] == ["A"]
+    assert fake.list_products_calls == 1
+    # TTL expires while the store is down: one attempt, stale served.
+    fake.fail = True
+    main._live_products_at = time.monotonic() - main._LIVE_PRODUCTS_TTL_SECONDS - 1
+    assert [p["name"] for p in load_shop_data()["products"]] == ["A"]
+    assert fake.list_products_calls == 2
+    # Further requests inside the retry window do not re-hit the API,
+    # even though the catalog is still past its TTL.
+    for _ in range(3):
+        assert [p["name"] for p in load_shop_data()["products"]] == ["A"]
+    assert fake.list_products_calls == 2
+    # Once the retry window passes, the next call tries again and a
+    # recovered store refreshes the catalog.
+    fake.fail = False
+    fake.products = prod_b
+    main._live_products_failed_at = (
+        time.monotonic() - main._LIVE_PRODUCTS_RETRY_SECONDS - 1
+    )
+    assert [p["name"] for p in load_shop_data()["products"]] == ["B"]
+    assert fake.list_products_calls == 3
+    assert main._live_products_failed_at == 0.0
+
+
 # ---------------------------------------------------------------------------
 # Rate-limit errors: 503 with Retry-After, not 502
 # ---------------------------------------------------------------------------
