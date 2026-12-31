@@ -2367,7 +2367,13 @@ def health():
 def ready(retriever: ChromaRetriever = Depends(get_retriever)):
     """Readiness: can this instance actually answer a question?"""
     retrieval_available = retriever.available()
-    status = "ok" if settings.llm_configured else "degraded"
+    # Both halves are required to answer a grounded question: a key
+    # with an empty/broken index still reports retrieval_available
+    # false, and calling that "ok" would tell an orchestrator the
+    # instance is ready while policy answers come back uncited.
+    status = (
+        "ok" if settings.llm_configured and retrieval_available else "degraded"
+    )
     return ReadyResponse(
         status=status,
         provider=settings.provider_name,

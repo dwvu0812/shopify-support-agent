@@ -72,13 +72,44 @@ def test_health_ok(monkeypatch):
     assert "X-Request-ID" in resp.headers
 
 
+def _set_llm_keys(monkeypatch, gemini=None):
+    monkeypatch.setattr(main.settings, "openai_api_key", None)
+    monkeypatch.setattr(main.settings, "gemini_api_key", gemini)
+    monkeypatch.setattr(main.settings, "groq_api_key", None)
+
+
 def test_ready_reports_retrieval(monkeypatch):
+    _set_llm_keys(monkeypatch, gemini="g")
     client = make_client(
         monkeypatch, chunks=[RetrievedChunk("docs/faq.md", 0, "hello")]
     )
     resp = client.get("/ready")
     assert resp.status_code == 200
     assert resp.json()["retrieval_available"] is True
+    assert resp.json()["status"] == "ok"
+
+
+def test_ready_degraded_with_key_but_no_retrieval(monkeypatch):
+    # A configured LLM with an empty/broken index cannot answer
+    # grounded questions; status must not claim "ok". HTTP stays
+    # 200: degraded is a state to surface, not a crash.
+    _set_llm_keys(monkeypatch, gemini="g")
+    client = make_client(monkeypatch, chunks=[])
+    resp = client.get("/ready")
+    assert resp.status_code == 200
+    assert resp.json()["retrieval_available"] is False
+    assert resp.json()["status"] == "degraded"
+
+
+def test_ready_degraded_with_retrieval_but_no_key(monkeypatch):
+    _set_llm_keys(monkeypatch)
+    client = make_client(
+        monkeypatch, chunks=[RetrievedChunk("docs/faq.md", 0, "hello")]
+    )
+    resp = client.get("/ready")
+    assert resp.status_code == 200
+    assert resp.json()["retrieval_available"] is True
+    assert resp.json()["status"] == "degraded"
 
 
 def test_chat_blank_question_rejected_without_key(monkeypatch):
