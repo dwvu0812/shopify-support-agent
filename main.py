@@ -372,6 +372,46 @@ class Settings:
                 f"ERROR, CRITICAL, got {self.log_level!r}"
             )
         self.log_level = normalized_level
+        # A whitespace-only secret is truthy, so "GEMINI_API_KEY= "
+        # (blank in a compose file) booted as "LLM configured" while
+        # every provider call failed auth, and a blank ADMIN_TOKEN
+        # locked the operator out of /admin behind a token nobody
+        # can type. Blank means unset; padded values are stripped,
+        # the harmless copy-paste form. Same for the live-store
+        # pair: a blank SHOP_URL/token must not read as configured.
+        for attr, env_name in (
+            ("openai_api_key", "OPENAI_API_KEY"),
+            ("gemini_api_key", "GEMINI_API_KEY"),
+            ("groq_api_key", "GROQ_API_KEY"),
+            ("admin_token", "ADMIN_TOKEN"),
+            ("shop_url", "SHOP_URL"),
+            ("shopify_admin_token", "SHOPIFY_ADMIN_TOKEN"),
+        ):
+            value = getattr(self, attr)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise TypeError(
+                    f"{env_name} must be a string, got {value!r}"
+                )
+            setattr(self, attr, value.strip() or None)
+        # Model names have no "unset" state -- a blank one would be
+        # sent to the provider as-is and fail every call with an
+        # opaque model-not-found. Strip padding, reject blank
+        # naming the knob.
+        for attr, env_name in (
+            ("openai_model", "OPENAI_MODEL"),
+            ("gemini_model", "GEMINI_MODEL"),
+            ("groq_model", "GROQ_MODEL"),
+            ("gemini_embedding_model", "GEMINI_EMBEDDING_MODEL"),
+        ):
+            value = getattr(self, attr)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"{env_name} must be a non-empty model name, "
+                    f"got {value!r}"
+                )
+            setattr(self, attr, value.strip())
         # CORS is credentialed (allow_credentials=True below), so a
         # wildcard origin is never valid here: browsers reject
         # "*" + credentials, and an operator who sets

@@ -456,8 +456,10 @@ def get_client_from_env() -> ShopifyAdminClient:
     ``SSL_CERT_FILE``) and are ignored when absent, so a plain
     deployment without a proxy behaves exactly as before.
     """
-    shop_url = os.getenv("SHOP_URL") or ""
-    token = os.getenv("SHOPIFY_ADMIN_TOKEN") or ""
+    # Strip like Settings does: a whitespace-only value is blank,
+    # not configured, and a padded token would fail auth as-is.
+    shop_url = (os.getenv("SHOP_URL") or "").strip()
+    token = (os.getenv("SHOPIFY_ADMIN_TOKEN") or "").strip()
     if not shop_url or not token:
         raise ShopifyNotConfiguredError(NOT_CONFIGURED_MSG)
     return ShopifyAdminClient(
@@ -471,7 +473,10 @@ def get_client_from_env() -> ShopifyAdminClient:
 def sync_status() -> dict[str, Any]:
     """Report whether the live Admin API is configured (for /ready,
     logs and the README's honesty check). Never raises."""
-    configured = bool(os.getenv("SHOP_URL") and os.getenv("SHOPIFY_ADMIN_TOKEN"))
+    configured = bool(
+        (os.getenv("SHOP_URL") or "").strip()
+        and (os.getenv("SHOPIFY_ADMIN_TOKEN") or "").strip()
+    )
     return {
         "shopify_admin_configured": configured,
         "source": "shopify_admin_api" if configured else "local_data",

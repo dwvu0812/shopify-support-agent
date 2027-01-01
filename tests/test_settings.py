@@ -341,3 +341,58 @@ def test_invalid_log_level_env_fails_naming_variable(monkeypatch):
 def test_log_level_direct_non_string_fails():
     with pytest.raises(TypeError, match="LOG_LEVEL"):
         Settings(log_level=10)
+
+
+# A whitespace-only secret is truthy: "GEMINI_API_KEY= " booted as
+# "LLM configured" while every call failed auth, and a blank
+# ADMIN_TOKEN locked the operator out of /admin. Blank means unset;
+# padded values are stripped.
+@pytest.mark.parametrize(
+    "field",
+    [
+        "openai_api_key",
+        "gemini_api_key",
+        "groq_api_key",
+        "admin_token",
+        "shop_url",
+        "shopify_admin_token",
+    ],
+)
+def test_blank_secret_is_unset(field):
+    assert getattr(Settings(**{field: "   "}), field) is None
+
+
+def test_padded_secrets_stripped():
+    parsed = Settings(
+        gemini_api_key="  key-123 ",
+        admin_token=" tok ",
+        shop_url=" https://demo.myshopify.com ",
+    )
+    assert parsed.gemini_api_key == "key-123"
+    assert parsed.admin_token == "tok"
+    assert parsed.shop_url == "https://demo.myshopify.com"
+
+
+def test_blank_secret_env_is_unset(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "  ")
+    assert Settings().gemini_api_key is None
+
+
+# Model names have no unset state: blank would be sent to the
+# provider as-is. Strip padding, reject blank naming the knob.
+@pytest.mark.parametrize(
+    "field,env_name",
+    [
+        ("openai_model", "OPENAI_MODEL"),
+        ("gemini_model", "GEMINI_MODEL"),
+        ("groq_model", "GROQ_MODEL"),
+        ("gemini_embedding_model", "GEMINI_EMBEDDING_MODEL"),
+    ],
+)
+def test_blank_model_fails_naming_variable(field, env_name):
+    with pytest.raises(ValueError, match=env_name):
+        Settings(**{field: "  "})
+
+
+def test_padded_model_stripped():
+    assert Settings(gemini_model=" gemini-x ").gemini_model == "gemini-x"
