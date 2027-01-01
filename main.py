@@ -2421,13 +2421,13 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 # ---------------------------------------------------------------------------
 
 
-@app.get("/health", response_model=HealthResponse)
+@app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse)
 def health():
     """Liveness only: the process is up. No dependency is checked here."""
     return HealthResponse(status="ok", provider=settings.provider_name)
 
 
-@app.get("/ready", response_model=ReadyResponse)
+@app.api_route("/ready", methods=["GET", "HEAD"], response_model=ReadyResponse)
 def ready(retriever: ChromaRetriever = Depends(get_retriever)):
     """Readiness: can this instance actually answer a question?"""
     retrieval_available = retriever.available()
@@ -2466,7 +2466,9 @@ def _normalize_order_id(order_id: str) -> str:
     return cleaned.lstrip("0") or "0"
 
 
-@app.get("/orders/{order_id}", response_model=OrderPublic)
+@app.api_route(
+    "/orders/{order_id}", methods=["GET", "HEAD"], response_model=OrderPublic
+)
 def get_order_endpoint(order_id: str):
     """Look up one order by id (public view: no customer name or
     total -- see OrderPublic). 404 when the order does not exist."""
@@ -2479,7 +2481,9 @@ def get_order_endpoint(order_id: str):
     return order
 
 
-@app.get("/products", response_model=list[ProductCard])
+@app.api_route(
+    "/products", methods=["GET", "HEAD"], response_model=list[ProductCard]
+)
 def list_products():
     """The shop catalog (name, price, availability, variants)."""
     return [ProductCard(**{k: p[k] for k in ("id", "name", "price", "in_stock", "variants")}) for p in load_shop_data()["products"]]
