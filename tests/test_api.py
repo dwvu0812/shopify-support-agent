@@ -18,6 +18,7 @@ from main import (
     RetrievedChunk,
     app,
     extract_order_id,
+    find_products,
     get_order,
     load_shop_data,
     order_answer,
@@ -256,6 +257,39 @@ def test_extract_order_id():
     assert extract_order_id("order 1007 status") == "1007"
     assert extract_order_id("How long does shipping take?") is None
     assert extract_order_id("Do you have the jacket in size M?") is None
+
+
+def test_find_products_name_typed_without_punctuation():
+    # Catalog: "Mt. Cotopaxi T-Shirt - Women's" — nobody types the
+    # period and hyphen; the raw substring match found nothing.
+    found = find_products("Is the Mt Cotopaxi T Shirt in stock?")
+    assert [p.name for p in found] == ["Mt. Cotopaxi T-Shirt - Women's"]
+
+
+def test_find_products_hyphen_typed_as_space():
+    # Catalog: "Solta Long-Sleeve Sun Shirt - Men's".
+    found = find_products("How much is the Solta Long Sleeve Sun Shirt?")
+    assert [p.name for p in found] == ["Solta Long-Sleeve Sun Shirt - Men's"]
+
+
+def test_find_products_pasted_name_whitespace():
+    # Names pasted from a product page carry double spaces / breaks.
+    found = find_products("the Allpa   35L\nTravel Pack, please")
+    assert [p.name for p in found] == ["Allpa 35L Travel Pack"]
+
+
+def test_find_products_accent_and_apostrophe_dropped():
+    found = find_products("Cotopaxi Camera Shoulder Bag Del Dia")
+    assert [p.name for p in found] == ["Cotopaxi Camera Shoulder Bag - Del Día"]
+    found = find_products("Fuego Down Hooded Jacket Mens")
+    assert [p.name for p in found] == ["Fuego Down Hooded Jacket - Men's"]
+
+
+def test_find_products_generic_phrase_matches_nothing():
+    # A named product bypasses the relevance-threshold refusal, so a
+    # generic phrase must not count as naming one.
+    assert find_products("Do you sell a travel pack?") == []
+    assert find_products("I need a fleece pullover") == []
 
 
 def test_order_answer_wording():

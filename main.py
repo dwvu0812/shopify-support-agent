@@ -1877,17 +1877,35 @@ def get_order(order_id: str) -> OrderInfo | None:
     return OrderInfo(**raw)
 
 
+def _normalize_for_match(text: str) -> str:
+    """How customers actually type a product name, normalized the same
+    way on both sides: accents folded ("Del Dia" for "Del Día"),
+    apostrophes dropped ("mens" for "Men's"), every other punctuation
+    mark a space ("Mt Cotopaxi T Shirt", "long sleeve" for
+    "Long-Sleeve"), whitespace collapsed (pasted names carry double
+    spaces and line breaks). Padded with spaces so matching is on
+    whole words, never inside a longer word."""
+    folded = fold_accents(text).lower().replace("'", "").replace("’", "")
+    return f" {re.sub(r'[^a-z0-9]+', ' ', folded).strip()} "
+
+
 def find_products(text: str) -> list[ProductCard]:
     """Products whose name appears in the given text (question or
-    retrieved chunks). Used to attach product cards to a chat answer."""
+    retrieved chunks). Used to attach product cards to a chat answer,
+    ground the prompt on the catalog row, and rank the named
+    product's own chunk first — so a name typed without its accents
+    or punctuation must still match, and a generic phrase ("travel
+    pack") must not."""
     data = load_shop_data()
-    haystack = text.lower()
+    haystack = _normalize_for_match(text)
     found: list[ProductCard] = []
     for p in data["products"]:
-        name = p["name"].lower()
+        name = _normalize_for_match(p["name"])
+        if not name.strip():
+            continue
         # Match on the full name or its distinctive first words
-        # ("trailhead hiking backpack", "ridgeLine waterproof jacket").
-        short = " ".join(name.split()[:3])
+        # ("allpa 35l travel", "solta long sleeve").
+        short = " " + " ".join(name.split()[:3]) + " "
         if name in haystack or short in haystack:
             found.append(ProductCard(**{k: p[k] for k in ("id", "name", "price", "in_stock", "variants")}))
     return found[:3]
